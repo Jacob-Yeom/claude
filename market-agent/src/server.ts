@@ -9,6 +9,7 @@ import { llmStatus } from './llm.js';
 import { mailConfigured, sendReport } from './mail.js';
 import { findBrowser, makePdf, pdfPath } from './pdf.js';
 import { createReadStream } from 'node:fs';
+import { makeXlsx, xlsxPath } from './xlsx.js';
 import { isHttpUrl } from './util.js';
 
 const app = Fastify({ logger: { level: 'warn' } });
@@ -110,7 +111,7 @@ app.delete<{ Params: { id: string } }>('/api/people/:id', (req) => {
 });
 
 // ── 리포트·실행 ──────────────────────────────────
-app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status, pdf_file FROM reports ORDER BY id DESC LIMIT 60`));
+app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status, pdf_file, xlsx_file, data_json <> '' AS has_data FROM reports ORDER BY id DESC LIMIT 60`));
 app.get<{ Params: { id: string } }>('/api/reports/:id/html', (req, reply) => {
   const r = get<{ html: string }>('SELECT html FROM reports WHERE id=?', req.params.id);
   if (!r) return reply.code(404).send('리포트가 없습니다.');
@@ -121,6 +122,12 @@ app.get<{ Params: { id: string } }>('/api/reports/:id/pdf', async (req, reply) =
   const r = await makePdf(Number(req.params.id));
   if (!r.ok) return reply.code(503).type('text/plain; charset=utf-8').send(r.note);
   return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${r.file}"`).send(createReadStream(pdfPath(r.file!)));
+});
+app.get<{ Params: { id: string } }>('/api/reports/:id/xlsx', async (req, reply) => {
+  const r = await makeXlsx(Number(req.params.id));
+  if (!r.ok) return reply.code(503).type('text/plain; charset=utf-8').send(r.note);
+  return reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .header('Content-Disposition', `attachment; filename="${r.file}"`).send(createReadStream(xlsxPath(r.file!)));
 });
 app.post<{ Params: { id: string } }>('/api/reports/:id/send', async (req, reply) => {
   if (!mailConfigured()) return bad(reply, '메일 설정이 없습니다. .env의 SMTP_HOST, MAIL_TO 등을 채운 뒤 서버를 다시 시작하세요.');

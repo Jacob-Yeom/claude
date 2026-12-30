@@ -57,7 +57,7 @@ async function loadReports(pickLatest) {
   $('#reportList').innerHTML = list.map((r) =>
     `<div data-id="${r.id}" class="${r.id === currentReport ? 'on' : ''}">${esc(r.report_date)} <span class="tag">${TR[r.trigger] || ''}</span>
      <small>${esc(kst(r.created_at).slice(11))} 생성 · 신규 ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small>
-     <small>${pdfOk || r.pdf_file ? `<a href="/api/reports/${r.id}/pdf" data-pdf download>PDF 저장</a> · ` : ''}<a href="/api/reports/${r.id}/html" target="_blank" data-pdf>새 창</a></small>
+     <small>${pdfOk || r.pdf_file ? `<a href="/api/reports/${r.id}/pdf" data-pdf download>PDF 저장</a> · ` : ''}${r.has_data ? `<a href="/api/reports/${r.id}/xlsx" data-pdf download>엑셀 저장</a> · ` : ''}<a href="/api/reports/${r.id}/html" target="_blank" data-pdf>새 창</a></small>
      <small>메일: ${esc(r.mail_status || '미발송')} ${mailOk ? `<button class="small" data-send="${r.id}">${r.mail_status.startsWith('발송 완료') ? '다시 보내기' : '보내기'}</button>` : ''}</small></div>`).join('');
   $('#reportList').querySelectorAll('[data-pdf]').forEach((a) => a.onclick = (e) => e.stopPropagation());
   $('#reportList').querySelectorAll('[data-send]').forEach((b) => b.onclick = async (e) => {

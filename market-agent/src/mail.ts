@@ -5,6 +5,7 @@ import { esc } from './util.js';
 import type { ReportData } from './report.js';
 import { existsSync } from 'node:fs';
 import { pdfPath } from './pdf.js';
+import { xlsxPath } from './xlsx.js';
 
 export const mailConfigured = () => !!(config.smtpHost && config.mailTo.length && config.mailFrom);
 
@@ -56,7 +57,7 @@ ${[['대상 고객', d.sections.length], ['새 사건', groups - follow], ['후�
 ${quiet.length ? `<div style="color:${C.muted};font-size:12px;margin-top:6px">신규 동정 없음: ${quiet.map((s) => esc(s.customer.name)).join(', ')}</div>` : ''}
 ${d.sections.length ? '' : `<div style="margin-top:12px">등록된 고객이 없습니다.</div>`}
 ${d.sections.filter((s) => s.groups.length || s.events.length).map(section).join('')}
-<div style="color:${C.muted};font-size:12px;margin-top:16px">전체 자료와 유사 보도 목록은 첨부 파일(PDF 또는 HTML)에서 확인하세요.<br>
+<div style="color:${C.muted};font-size:12px;margin-top:16px">전체 자료와 유사 보도 목록은 첨부 파일(PDF·엑셀·HTML)에서 확인하세요.<br>
 요약·시사점·인물 후보는 AI가 만든 초안이며 원문으로 확인해야 합니다. 인물 정보는 공개 보도에 나온 직함·인사 동정만 다룹니다.</div>
 </div></body></html>`;
 }
@@ -67,11 +68,11 @@ export function mailSubject(d: ReportData): string {
   return `[고객 동정] ${d.date} 일일 리포트 — 새 사건 ${groups - follow}건, 후속 ${follow}건`;
 }
 
-interface ReportRow { id: number; report_date: string; file_name: string; html: string; email_html: string; email_subject: string; pdf_file: string }
+interface ReportRow { id: number; report_date: string; file_name: string; html: string; email_html: string; email_subject: string; pdf_file: string; xlsx_file: string }
 
 /** 저장된 리포트를 메일로 보낸다. 결과 문구를 돌려주고 DB에도 남긴다(실패해도 예외를 던지지 않는다). */
 export async function sendReport(reportId: number): Promise<{ ok: boolean; status: string }> {
-  const r = get<ReportRow>('SELECT id, report_date, file_name, html, email_html, email_subject, pdf_file FROM reports WHERE id=?', reportId);
+  const r = get<ReportRow>('SELECT id, report_date, file_name, html, email_html, email_subject, pdf_file, xlsx_file FROM reports WHERE id=?', reportId);
   if (!r) return { ok: false, status: '리포트 없음' };
   let ok = false;
   let status: string;
@@ -90,6 +91,7 @@ export async function sendReport(reportId: number): Promise<{ ok: boolean; statu
         html: r.email_html || `<p>${esc(r.report_date)} 고객 동정 리포트를 첨부합니다. 첨부한 HTML 파일을 브라우저로 열어 확인하세요.</p>`,
         attachments: [
           ...(r.pdf_file && existsSync(pdfPath(r.pdf_file)) ? [{ filename: r.pdf_file, path: pdfPath(r.pdf_file), contentType: 'application/pdf' }] : []),
+          ...(r.xlsx_file && existsSync(xlsxPath(r.xlsx_file)) ? [{ filename: r.xlsx_file, path: xlsxPath(r.xlsx_file) }] : []),
           { filename: r.file_name, content: r.html, contentType: 'text/html; charset=utf-8' },
         ],
       });

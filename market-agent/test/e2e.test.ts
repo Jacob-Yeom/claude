@@ -95,6 +95,22 @@ test('수집 → 요약 → 인물 후보 → 리포트', async () => {
   assert.doesNotMatch(rep1.html, /지어낸 문장/);          // 근거 번호가 없는 문장은 버린다
   assert.ok(existsSync(join(config.reportsDir, rep1.file_name)));
   assert.match(rep1.file_name, /^[\x21-\x7e]+$/);         // ASCII 파일명
+  // 엑셀: 시트 4개, 자료 1건당 1행, 제목은 원문 링크, 수식으로 해석될 문자도 글자로 저장
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.readFile(join(config.reportsDir, rep1.xlsx_file));
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['요약', '주요 동정', '수집 자료', '인물 동정']);
+  const data = wb.getWorksheet('수집 자료')!;
+  assert.equal(data.rowCount, 1 + 5);
+  const rows = data.getRows(2, 5)!.map((r) => ({ no: r.getCell(2).value, kind: r.getCell(3).value, title: r.getCell(6).value as any }));
+  const order = rows.filter((r) => String(r.title.text).includes('300억'));
+  assert.deepEqual(order.map((r) => r.kind), ['대표', '유사']);
+  assert.equal(order[0].no, order[1].no);
+  assert.equal(order[0].title.hyperlink, 'https://n.example/1');
+  assert.equal(wb.getWorksheet('요약')!.getRow(2).getCell(1).value, '가나테크');
+  assert.equal(wb.getWorksheet('주요 동정')!.getRow(2).getCell(3).value, '국방 AI 사업 300억 규모 수주');
+  assert.equal(wb.getWorksheet('인물 동정')!.getRow(2).getCell(2).value, '김철수');
+  assert.match(rep1.xlsx_file, /^report-[\x21-\x7e]+\.xlsx$/);
   const { findBrowser } = await import('../src/pdf.js');
   if (findBrowser()) {                                    // Edge/Chrome이 있는 PC에서만 검증
     assert.match(rep1.pdf_file, /^report-[\x21-\x7e]+\.pdf$/);

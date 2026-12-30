@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS runs (
 if (!(db.prepare(`PRAGMA table_info(items)`).all() as { name: string }[]).some((c) => c.name === 'group_id'))
   db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
 
-for (const col of ['email_html', 'email_subject', 'mail_status', 'pdf_file'])
+for (const col of ['email_html', 'email_subject', 'mail_status', 'pdf_file', 'xlsx_file', 'data_json'])
   if (!(db.prepare(`PRAGMA table_info(reports)`).all() as { name: string }[]).some((c) => c.name === col))
     db.exec(`ALTER TABLE reports ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
 
