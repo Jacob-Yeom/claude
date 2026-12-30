@@ -9,6 +9,7 @@ import { join } from 'node:path';
 let server: Server;
 let base = '';
 let ollamaUp = true;
+let extraNews = '';
 let homepageLinks = ['<a href="/notice/1">2026년 상반기 신입사원 공개채용 안내</a>'];
 const now = new Date().toUTCString();
 const old = new Date(Date.now() - 30 * 86400_000).toUTCString();
@@ -28,7 +29,7 @@ before(async () => {
         item('가나테크, 국방 AI 사업 300억 수주', 'https://n.example/1', now) +
         item('가나테크 &amp; 다라시스템 MOU 체결', 'https://n.example/3', now) +
         item('가나테크, 300억원 규모 국방 AI 사업 수주 성공', 'https://n.example/1b', new Date(Date.now() + 60_000).toUTCString()) +
-        item('가나테크 옛날 기사', 'https://n.example/old', old)));
+        item('가나테크 옛날 기사', 'https://n.example/old', old) + extraNews));
     }
     if (u.pathname.startsWith('/v1/search/')) {
       assert.equal(req.headers['x-naver-client-id'], 'test-id');
@@ -64,7 +65,7 @@ before(async () => {
   Object.assign(process.env, {
     DATA_DIR: join(dir, 'data'), REPORTS_DIR: join(dir, 'reports'),
     GOOGLE_NEWS_BASE: base, NAVER_API_BASE: base, OLLAMA_URL: base, OLLAMA_MODEL: 'qwen3.5:9b',
-    NAVER_CLIENT_ID: 'test-id', NAVER_CLIENT_SECRET: 'test-secret', LOOKBACK_DAYS: '2',
+    GOOGLE_RETRY_WAIT_MS: '0', NAVER_CLIENT_ID: 'test-id', NAVER_CLIENT_SECRET: 'test-secret', LOOKBACK_DAYS: '2',
   });
 });
 after(() => server.close());
@@ -100,10 +101,17 @@ test('수집 → 요약 → 인물 후보 → 리포트', async () => {
 
   // 2회차: 같은 자료는 다시 오르지 않고, 홈페이지 새 글만 오른다.
   homepageLinks.push('<a href="/notice/2">가나테크, 방산 전시회 참가 안내 공지</a>');
+  extraNews = item('가나테크, 국방 AI 300억 수주 이어 추가 계약 논의', 'https://n.example/1c', now);
   const r2 = await runDaily('manual');
   const rep2 = get<any>('SELECT * FROM reports WHERE id=?', r2!.reportId)!;
-  assert.equal(rep2.item_count, 1);
+  assert.equal(rep2.item_count, 2);
   assert.match(rep2.html, /방산 전시회 참가/);
+  // 앞서 보고된 수주 건의 후속 기사는 '후속'으로 표시되고 이전 묶음에 이어진다.
+  assert.match(rep2.html, /class="follow">후속/);
+  assert.match(rep2.html, /최초 보도 .*국방 AI 사업 300억 수주/);
+  assert.match(rep2.html, /이전 보도 2건/);
+  const follow = get<any>(`SELECT group_id FROM items WHERE url='https://n.example/1c'`)!;
+  assert.equal(get<any>('SELECT url FROM items WHERE id=?', follow.group_id).url, 'https://n.example/1');
 });
 
 test('Ollama가 꺼져 있어도 목록 리포트는 생성되고, 규칙으로 인물 후보를 뽑는다', async () => {
@@ -137,4 +145,18 @@ test('유사 기사 묶기: 같은 사건은 묶고 다른 사건은 묶지 않�
   ], ['가나테크']);
   assert.deepEqual(g.map((x) => x.members.map((m: any) => m.id)), [[1, 2, 3], [4], [5]]);
   assert.equal(g[0].rep.id, 3);   // 가장 먼저 발행된 기사가 대표
+});
+
+test('후속 보도: 이전 보도와 같은 사건이면 prior가 붙고, 새 사건에는 붙지 않는다', async () => {
+  const { clusterItems } = await import('../src/cluster.js');
+  const mk = (title: string, id: number, group_id: number | null = null) => ({ id, title, group_id, published_at: new Date(2026, 0, 1, id).toISOString() } as any);
+  const prior = [mk('가나테크, 1491억원 규모 전차 포수조준경 수주', 1, 1), mk('가나테크, 방사청과 1491억 규모 포수조준경 양산 계약', 2, 1), mk('가나테크, 연말 성금 40억원 기탁', 3, 3)];
+  const g = clusterItems([
+    mk('가나테크 1491억 포수조준경 수주에 증권가 목표가 상향', 10),
+    mk('가나테크, 포수조준경 1491억원 수주…주가 강세', 11),
+    mk('가나테크, 차세대 전술통신 핵심기술 개발 주도', 12),
+  ], ['가나테크'], prior);
+  assert.equal(g.length, 2);
+  assert.deepEqual([g[0].prior?.rep.id, g[0].prior?.count, g[0].members.length], [1, 2, 2]);
+  assert.equal(g[1].prior, undefined);
 });

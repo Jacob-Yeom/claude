@@ -1,10 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, kstDate } from './config.js';
-import { all, get, run, nowIso, type Customer } from './db.js';
+import { all, get, run, nowIso, type Customer, type Item } from './db.js';
 import { collectCustomer } from './collectors/index.js';
 import { analyzeCustomer } from './analyze.js';
-import { clusterItems } from './cluster.js';
+import { clusterItems, FOLLOWUP_DAYS } from './cluster.js';
 import { applyFindings } from './people.js';
 import { llmStatus } from './llm.js';
 import { renderReport, type CustomerSection } from './report.js';
@@ -24,11 +24,20 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
     for (const customer of customers) {
       const { newItems, statuses } = await collectCustomer(customer);
       const stop = [customer.name, ...customer.aliases.split(',').map((s) => s.trim()).filter(Boolean)];
-      const groups = clusterItems(newItems, stop);
-      for (const g of groups) for (const m of g.members) {
-        m.group_id = g.rep.id;
-        run('UPDATE items SET group_id=? WHERE id=?', g.rep.id, m.id);
+      const firstNewId = newItems.length ? Math.min(...newItems.map((i) => i.id)) : 0;
+      const prior = newItems.length ? all<Item>(
+        `SELECT * FROM items WHERE customer_id=? AND id<? AND is_baseline=0 AND relevant=1
+           AND COALESCE(published_at, collected_at) >= ? ORDER BY id DESC LIMIT 500`,
+        customer.id, firstNewId, new Date(Date.now() - FOLLOWUP_DAYS * 86400_000).toISOString()) : [];
+      const groups = clusterItems(newItems, stop, prior);
+      for (const g of groups) {
+        const root = g.prior ? (g.prior.rep.group_id ?? g.prior.rep.id) : g.rep.id;   // 후속 보도는 이전 묶음에 잇는다
+        for (const m of g.members) {
+          m.group_id = root;
+          run('UPDATE items SET group_id=? WHERE id=?', root, m.id);
+        }
       }
+      groups.sort((a, b) => Number(!!a.prior) - Number(!!b.prior));   // 새 사건을 먼저, 후속 보도를 뒤에
       const analysis = await analyzeCustomer(customer, groups, llm.ok);
       const events = applyFindings(customer, analysis.people, groups.map((g) => g.rep));
       sections.push({ customer, items: newItems, groups, analysis, events, statuses });

@@ -3,11 +3,19 @@ import { config } from '../config.js';
 import { fetchText, stripHtml, toIso } from '../util.js';
 import { PEOPLE_WORDS, PEOPLE_RE, type CollectContext, type CollectResult, type RawItem } from './types.js';
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RETRY_WAIT_MS = Number(process.env.GOOGLE_RETRY_WAIT_MS ?? 8000);
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text' });
 
 async function search(q: string, personQuery: boolean): Promise<RawItem[]> {
   const url = `${config.googleNewsBase}/rss/search?q=${encodeURIComponent(q)}&hl=ko&gl=KR&ceid=KR:ko`;
-  const xml = parser.parse(await fetchText(url));
+  // 짧은 시간에 여러 번 부르면 HTTP 429(요청 과다)가 올 수 있어 한 번 기다렸다 다시 시도한다.
+  const text = await fetchText(url).catch(async (e: Error) => {
+    if (!e.message.includes('429')) throw e;
+    await sleep(RETRY_WAIT_MS);
+    return fetchText(url);
+  });
+  const xml = parser.parse(text);
   let rows = xml?.rss?.channel?.item ?? [];
   if (!Array.isArray(rows)) rows = [rows];
   return rows.slice(0, 30).map((r: any): RawItem => {
@@ -36,6 +44,7 @@ export async function collectGoogleNews(ctx: CollectContext): Promise<CollectRes
   const items: RawItem[] = [];
   const errors: string[] = [];
   for (const [q, person] of queries) {
+    if (q !== queries[0][0]) await sleep(RETRY_WAIT_MS / 16);   // 검색 사이 간격
     try { items.push(...(await search(q, person))); } catch (e: any) { errors.push(e.message); }
   }
   return { label, items, error: errors.length === queries.length ? errors[0] : undefined };

@@ -1,5 +1,6 @@
 import { run, type Customer, type Item } from './db.js';
 import { chatJson } from './llm.js';
+import { kstDateTime } from './config.js';
 import { PEOPLE_WORDS } from './collectors/types.js';
 import type { Group } from './cluster.js';
 
@@ -29,6 +30,7 @@ const SYSTEM = `당신은 B2B 영업·사업개발 담당자를 돕는 시장분
 - 모든 문장에는 근거가 된 자료 번호를 refs에 적는다.
 - 고객과 무관한 자료(동명이인, 단순 언급, 광고)는 irrelevant에 번호를 적고 요약에 쓰지 않는다.
 - 인물은 자료에 이름과 직함이 함께 나온, 해당 고객 소속 인물만 적는다. 연락처·사생활 정보는 적지 않는다.
+- '후속 보도'로 표시된 자료는 이미 보고된 사건의 연속이다. 새 사건처럼 쓰지 말고, 새로 추가된 내용이 있을 때만 '후속'임을 밝혀 적는다.
 - 반드시 아래 형식의 JSON만 출력한다.`;
 
 /** 고객 1곳의 신규 자료를 요약하고 인물 동정을 뽑는다. LLM이 없으면 규칙 기반으로 인물만 뽑는다. */
@@ -38,7 +40,7 @@ export async function analyzeCustomer(customer: Customer, groups: Group[], useLl
   const top = topGroups.map((g) => g.rep);
   if (useLlm && top.length) {
     const docs = top.map((it, i) =>
-      `[${i + 1}] (${it.source}${it.publisher ? '/' + it.publisher : ''}${topGroups[i].members.length > 1 ? `, 유사 보도 ${topGroups[i].members.length}건` : ''}) ${it.title}${it.snippet ? ' — ' + it.snippet.slice(0, 200) : ''}`).join('\n');
+      `[${i + 1}] (${it.source}${it.publisher ? '/' + it.publisher : ''}${topGroups[i].members.length > 1 ? `, 유사 보도 ${topGroups[i].members.length}건` : ''}${topGroups[i].prior ? `, 후속 보도(최초 보도 ${kstDateTime(topGroups[i].prior!.rep.published_at ?? topGroups[i].prior!.rep.collected_at).slice(5, 10)})` : ''}) ${it.title}${it.snippet ? ' — ' + it.snippet.slice(0, 200) : ''}`).join('\n');
     const user = `고객: ${customer.name} (${customer.type})${customer.aliases ? ' / 별칭: ' + customer.aliases : ''}
 ${customer.memo ? '관심사항: ' + customer.memo + '\n' : ''}
 [자료]
