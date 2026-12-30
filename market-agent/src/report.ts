@@ -17,7 +17,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   news: '뉴스', naver_news: '뉴스(네이버)', blog: '블로그', cafe: '카페', homepage: '홈페이지',
 };
 
-const CSS = `
+export const CSS = `
 :root{--bg:#0b1626;--panel:#122138;--line:#22365a;--text:#dbe4f0;--muted:#8a9bb5;--accent:#6fb1ff;--warn:#e0b25a}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 "Malgun Gothic","맑은 고딕",system-ui,sans-serif}
 .wrap{max-width:980px;margin:0 auto;padding:28px 20px 60px}

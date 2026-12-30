@@ -10,6 +10,7 @@ import { mailConfigured, sendReport } from './mail.js';
 import { findBrowser, makePdf, pdfPath } from './pdf.js';
 import { createReadStream } from 'node:fs';
 import { makeXlsx, xlsxPath } from './xlsx.js';
+import { isWeeklyRunning, runWeekly } from './weekly.js';
 import { isHttpUrl } from './util.js';
 
 const app = Fastify({ logger: { level: 'warn' } });
@@ -111,7 +112,7 @@ app.delete<{ Params: { id: string } }>('/api/people/:id', (req) => {
 });
 
 // ── 리포트·실행 ──────────────────────────────────
-app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status, pdf_file, xlsx_file, data_json <> '' AS has_data FROM reports ORDER BY id DESC LIMIT 60`));
+app.get('/api/reports', () => all(`SELECT id, kind, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status, pdf_file, xlsx_file, data_json <> '' AS has_data FROM reports ORDER BY id DESC LIMIT 60`));
 app.get<{ Params: { id: string } }>('/api/reports/:id/html', (req, reply) => {
   const r = get<{ html: string }>('SELECT html FROM reports WHERE id=?', req.params.id);
   if (!r) return reply.code(404).send('리포트가 없습니다.');
@@ -139,7 +140,12 @@ app.post('/api/run', (_req, reply) => {
   runDaily('manual').catch((e) => app.log.error(e));
   return reply.code(202).send({ started: true });
 });
+app.post('/api/run-weekly', async (_req, reply) => {
+  if (isWeeklyRunning()) return reply.code(409).send({ error: '이미 실행 중입니다.' });
+  try { return await runWeekly('manual'); } catch (e: any) { return reply.code(500).send({ error: `주간 리포트 실패: ${e.message}` }); }
+});
 app.get('/api/status', async () => ({
+  weeklyDay: config.weeklyDay,
   running: isRunning(),
   llm: await llmStatus(),
   naver: !!(config.naverId && config.naverSecret),

@@ -236,3 +236,58 @@ test('인쇄용 변환: 접힌 유사 보도 목록을 펼치고 밝은 배경�
   assert.match(out, /<details open><summary>유사 보도 3건<\/summary>/);
   assert.match(out, /--bg:#ffffff/);
 });
+
+test('주간 리포트: 직전 7일을 사건 단위로 집계하고 전주와 비교한다', async () => {
+  const { run, get, all } = await import('../src/db.js');
+  const { buildWeekly, runWeekly, weeklyDue } = await import('../src/weekly.js');
+  const { config } = await import('../src/config.js');
+  Object.assign(config, { smtpHost: '', mailTo: [] });
+  ollamaUp = false;
+  run('DELETE FROM items'); run('DELETE FROM people'); run('DELETE FROM reports');
+  const cid = get<any>(`SELECT id FROM customers WHERE name='가나테크'`).id;
+  const now = new Date('2026-06-15T00:30:00Z');     // 한국시간 6월 15일(월) 09:30 → 대상 기간 6/8(월)~6/14(일)
+  const add = (id: number, title: string, kst: string, group: number, pub = '테스트일보') =>
+    run(`INSERT INTO items (id, customer_id, source, category, title, title_key, url, publisher, published_at, collected_at, group_id) VALUES (?,?, 'news','news',?,?,?,?,?,?,?)`,
+      id, cid, title, title + id, `https://n.example/w${id}`, pub, new Date(`${kst}+09:00`).toISOString(), new Date(`${kst}+09:00`).toISOString(), group);
+  add(101, '가나테크 500억 수주', '2026-06-07T10:00:00', 101);              // 전주(기간 이전)에 시작된 사건
+  add(102, '가나테크 다른 전주 기사', '2026-06-05T10:00:00', 102);
+  add(103, '가나테크 500억 수주 후속 분석', '2026-06-08T09:00:00', 101, 'A일보');
+  add(104, '가나테크 500억 수주 증권가 반응', '2026-06-09T09:00:00', 101, 'B일보');
+  add(105, '가나테크 신제품 공개', '2026-06-10T09:00:00', 105);
+  add(106, '가나테크 신제품 공개 현장', '2026-06-10T11:00:00', 105);
+  add(107, '가나테크 채용 공고', '2026-06-14T23:30:00', 107);                // 기간 마지막 날
+  add(108, '가나테크 오늘 기사', '2026-06-15T08:00:00', 108);                // 오늘 → 대상 아님
+  run(`INSERT INTO people (id, customer_id, name, title, status, created_at, updated_at) VALUES (900, ?, '김철수', '대표이사', 'candidate', 'x', 'x')`, cid);
+  run(`INSERT INTO people_events (person_id, customer_id, item_id, event_type, summary, created_at) VALUES (900, ?, 105, '신규 식별(미확인)', '신제품 발표', ?)`, cid, new Date('2026-06-10T03:00:00Z').toISOString());
+
+  const d = await buildWeekly('manual', now);
+  assert.deepEqual([d.from, d.to], ['2026-06-08', '2026-06-14']);
+  const s = d.sections.find((x) => x.customer.name === '가나테크')!;
+  assert.deepEqual([s.itemCount, s.prevItemCount, s.storyCount, s.prevStoryCount], [5, 2, 3, 2]);
+  assert.deepEqual(s.daily.map((x) => x.n), [1, 1, 2, 0, 0, 0, 1]);
+  assert.deepEqual(s.stories.map((t) => [t.title, t.count, t.days, t.ongoing]), [
+    ['가나테크 500억 수주', 2, 2, true],          // 지난주부터 이어진 사건은 최초 보도를 대표로
+    ['가나테크 신제품 공개', 2, 1, false],
+    ['가나테크 채용 공고', 1, 1, false],
+  ]);
+  assert.equal(s.events.length, 1);
+  assert.equal(d.dailyReports, 0);
+
+  ollamaUp = true;                                                  // AI 요약: 근거 번호가 실재하는 문장만 남는다
+  const withLlm = (await buildWeekly('manual', now)).sections.find((x) => x.customer.name === '가나테크')!;
+  assert.deepEqual(withLlm.highlights, [{ text: '국방 AI 사업 300억 규모 수주', refs: [1] }]);
+  assert.deepEqual(withLlm.implication?.refs, [1]);
+  ollamaUp = false;
+
+  assert.equal(weeklyDue(now), config.weeklyDay === 1);            // 6/15는 월요일
+  const r = await runWeekly('schedule', now);
+  const rep = get<any>('SELECT * FROM reports WHERE id=?', r!.reportId)!;
+  assert.equal(rep.kind, 'weekly');
+  assert.match(rep.file_name, /^weekly-2026-06-08_2026-06-14-\d{6}\.html$/);
+  assert.match(rep.html, /지난주부터/);
+  assert.match(rep.html, /전주 대비 <span class="up">\+3<\/span>/);
+  assert.match(rep.html, /일일 수집이 실행된 날은 0일/);
+  assert.match(rep.xlsx_file, /^weekly-.*\.xlsx$/);
+  assert.equal(weeklyDue(now), false);                              // 같은 날 두 번 만들지 않는다
+  assert.equal(all<any>(`SELECT 1 FROM reports WHERE kind='daily'`).length, 0);
+});

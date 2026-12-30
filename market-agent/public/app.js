@@ -33,7 +33,7 @@ async function loadStatus() {
       `<span><i class="dot ${s.naver ? 'ok' : 'warn'}"></i>블로그·카페: ${s.naver ? '수집' : '네이버 키 미설정'}</span>` +
       `<span><i class="dot ${s.mail.ok ? 'ok' : 'warn'}"></i>메일: ${s.mail.ok ? `${s.mail.to}명에게 발송` : '미설정'}</span>` +
       (s.pdf ? '' : `<span><i class="dot warn"></i>PDF: 브라우저 없음</span>`) +
-      `<span><i class="dot ok"></i>자동 리포트: ${esc(when)}</span>` +
+      `<span><i class="dot ok"></i>자동 리포트: ${esc(when)}${s.weeklyDay >= 0 ? ` · 주간 ${'일월화수목금토'[s.weeklyDay]}요일` : ''}</span>` +
       (s.lastRun ? `<span>최근 실행: ${esc(kst(s.lastRun.started_at))} ${s.lastRun.status === 'error' ? '<b style="color:var(--warn)">실패</b>' : s.lastRun.status === 'ok' ? '완료' : '진행 중'}</span>` : '');
     if (mailOk !== s.mail.ok || pdfOk !== s.pdf) { mailOk = s.mail.ok; pdfOk = s.pdf; loadReports(); }
     $('#runBtn').disabled = s.running;
@@ -46,6 +46,11 @@ $('#runBtn').onclick = async () => {
   try { await api('/api/run', 'POST'); wasRunning = true; } catch (e) { alert(e.message); }
   loadStatus();
 };
+$('#weeklyBtn').onclick = async () => {
+  const b = $('#weeklyBtn'); b.disabled = true; b.textContent = '만드는 중…';
+  try { await api('/api/run-weekly', 'POST'); await loadReports(true); } catch (e) { alert(e.message); }
+  b.disabled = false; b.textContent = '주간 리포트 생성';
+};
 setInterval(loadStatus, 4000);
 
 // ── 리포트 ──
@@ -55,8 +60,8 @@ async function loadReports(pickLatest) {
   if (pickLatest || !list.some((r) => r.id === currentReport)) currentReport = list[0]?.id ?? null;
   const TR = { schedule: '자동', manual: '수동', catchup: '자동(보충)' };
   $('#reportList').innerHTML = list.map((r) =>
-    `<div data-id="${r.id}" class="${r.id === currentReport ? 'on' : ''}">${esc(r.report_date)} <span class="tag">${TR[r.trigger] || ''}</span>
-     <small>${esc(kst(r.created_at).slice(11))} 생성 · 신규 ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small>
+    `<div data-id="${r.id}" class="${r.id === currentReport ? 'on' : ''}">${esc(r.report_date)} ${r.kind === 'weekly' ? '<span class="tag more">주간</span> ' : ''}<span class="tag">${TR[r.trigger] || ''}</span>
+     <small>${esc(kst(r.created_at).slice(11))} 생성 · ${r.kind === 'weekly' ? '7일간 자료' : '신규'} ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small>
      <small>${pdfOk || r.pdf_file ? `<a href="/api/reports/${r.id}/pdf" data-pdf download>PDF 저장</a> · ` : ''}${r.has_data ? `<a href="/api/reports/${r.id}/xlsx" data-pdf download>엑셀 저장</a> · ` : ''}<a href="/api/reports/${r.id}/html" target="_blank" data-pdf>새 창</a></small>
      <small>메일: ${esc(r.mail_status || '미발송')} ${mailOk ? `<button class="small" data-send="${r.id}">${r.mail_status.startsWith('발송 완료') ? '다시 보내기' : '보내기'}</button>` : ''}</small></div>`).join('');
   $('#reportList').querySelectorAll('[data-pdf]').forEach((a) => a.onclick = (e) => e.stopPropagation());

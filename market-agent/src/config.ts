@@ -28,6 +28,8 @@ export const config = {
   mailFrom: env('MAIL_FROM', env('SMTP_USER', '')),
   mailTo: env('MAIL_TO', '').split(/[,;\s]+/).filter((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a)),
   mailOnManual: env('MAIL_ON_MANUAL', 'false') === 'true',
+  // 주간 리포트 요일: 0=일 1=월 … 6=토, -1이면 자동 생성 안 함
+  weeklyDay: (() => { const n = Number(env('WEEKLY_DAY', '1')); return Number.isInteger(n) && n >= -1 && n <= 6 ? n : 1; })(),
   xlsxEnabled: env('XLSX_ENABLED', 'true') === 'true',
   pdfEnabled: env('PDF_ENABLED', 'true') === 'true',
   pdfBrowser: env('PDF_BROWSER', ''),

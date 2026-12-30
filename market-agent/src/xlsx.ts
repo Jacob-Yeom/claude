@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { config, kstDateTime } from './config.js';
 import { get, run } from './db.js';
 import { SOURCE_LABEL, type ReportData } from './report.js';
+import type { WeeklyData } from './weekly.js';
 
 const NAVY = 'FF12213A';
 const FONT = '맑은 고딕';
@@ -91,6 +92,42 @@ export async function buildWorkbook(d: ReportData): Promise<Buffer> {
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
+/** 주간 리포트용 통합문서. 시트: 요약 / 주요 동정 / 주요 사건 / 인물 동정 */
+export async function buildWeeklyWorkbook(d: WeeklyData): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Market Agent';
+  wb.created = new Date(d.createdAt);
+  const sum = sheet(wb, '요약', [
+    { header: '고객', width: 22 }, { header: '구분', width: 8 }, { header: '자료', width: 9 }, { header: '전주 자료', width: 10 }, { header: '증감', width: 8 },
+    { header: '사건', width: 8 }, { header: '전주 사건', width: 10 }, { header: '인물 동정', width: 10 },
+    ...d.sections[0]?.daily.map((x) => ({ header: x.d.slice(5), width: 7 })) ?? [],
+  ], d.sections.map((s) => [s.customer.name, s.customer.type, s.itemCount, s.prevItemCount, s.itemCount - s.prevItemCount,
+    s.storyCount, s.prevStoryCount, s.events.length, ...s.daily.map((x) => x.n)]));
+  sum.addRow([]);
+  for (const [k, v] of [['대상 기간', `${d.from} ~ ${d.to}`], ['생성 시각', when(d.createdAt)], ['AI 요약', d.llmOk ? d.llmNote : `미사용 (${d.llmNote})`],
+    ['일일 수집 실행', `${d.dailyReports}/7일`], ['안내', '요약·시사점·인물 후보는 AI가 만든 초안이며 원문으로 확인해야 합니다.']]) {
+    const row = sum.addRow([k, v]);
+    row.getCell(1).font = { name: FONT, size: 10, bold: true };
+    row.getCell(2).font = { name: FONT, size: 10 };
+  }
+  sheet(wb, '주요 동정', [
+    { header: '고객', width: 22 }, { header: '구분', width: 16 }, { header: '내용', width: 90, wrap: true }, { header: '근거 번호', width: 12 },
+  ], d.sections.flatMap((s) => [
+    ...s.highlights.map((h) => [s.customer.name, '주간 핵심 동정', h.text, h.refs.join(', ')]),
+    ...(s.implication ? [[s.customer.name, '시사점(AI 초안)', s.implication.text, s.implication.refs.join(', ')]] : []),
+  ]));
+  sheet(wb, '주요 사건', [
+    { header: '고객', width: 18 }, { header: '번호', width: 7 }, { header: '사건 (대표 기사)', width: 70, wrap: true }, { header: '발행처', width: 18 },
+    { header: '최초 보도', width: 17 }, { header: '보도 건수', width: 10 }, { header: '매체 수', width: 9 }, { header: '보도 일수', width: 10 }, { header: '지난주부터', width: 11 },
+  ], d.sections.flatMap((s) => s.stories.map((t, i) => [s.customer.name, i + 1, link(t.title, t.url), t.publisher, when(t.first), t.count, t.outlets, t.days, t.ongoing ? '예' : ''])));
+  sheet(wb, '인물 동정', [
+    { header: '고객', width: 18 }, { header: '이름', width: 10 }, { header: '직함', width: 14 }, { header: '상태', width: 8 },
+    { header: '유형', width: 22 }, { header: '내용', width: 70, wrap: true }, { header: '일자', width: 12 }, { header: '원문', width: 12 },
+  ], d.sections.flatMap((s) => s.events.map((e) => [s.customer.name, e.name, e.title, e.status === 'confirmed' ? '확정' : '후보',
+    e.type, e.summary, when(e.at).slice(0, 10), e.url ? link('원문 열기', e.url) : ''])));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
 export const xlsxPath = (fileName: string) => join(config.reportsDir, fileName);
 
 /** 리포트의 엑셀 파일을 저장한다. 이미 있으면 그대로 쓴다. 실패해도 예외를 던지지 않는다. */
@@ -102,7 +139,8 @@ export async function makeXlsx(reportId: number): Promise<{ ok: boolean; file?: 
   if (!r.data_json) return { ok: false, note: '엑셀 저장 기능이 추가되기 전에 만든 리포트라 변환할 수 없습니다.' };
   try {
     const file = r.file_name.replace(/\.html$/, '.xlsx');
-    writeFileSync(xlsxPath(file), await buildWorkbook(JSON.parse(r.data_json)));
+    const data = JSON.parse(r.data_json);
+    writeFileSync(xlsxPath(file), data.kind === 'weekly' ? await buildWeeklyWorkbook(data) : await buildWorkbook(data));
     run('UPDATE reports SET xlsx_file=? WHERE id=?', file, r.id);
     return { ok: true, file };
   } catch (e: any) {

@@ -77,4 +77,4 @@ export function cleanupStaleRuns() {
 }
 
 export const hasScheduledReportToday = () =>
-  !!get(`SELECT 1 FROM reports WHERE report_date=? AND trigger IN ('schedule','catchup') LIMIT 1`, kstDate());
+  !!get(`SELECT 1 FROM reports WHERE kind='daily' AND report_date=? AND trigger IN ('schedule','catchup') LIMIT 1`, kstDate());

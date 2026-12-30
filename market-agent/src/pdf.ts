@@ -32,7 +32,7 @@ export function findBrowser(): string | null {
 const PRINT_CSS = `<style>
 :root{--bg:#ffffff;--panel:#ffffff;--line:#cfd8e3;--text:#1a2433;--muted:#5d6b80;--accent:#1d4f8f;--warn:#9a5f00}
 @page{size:A4;margin:14mm 12mm}
-body{font-size:12px}.wrap{max-width:none;padding:0}
+body{font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.wrap{max-width:none;padding:0}
 .card{padding:12px 14px;margin-top:12px}h1{font-size:19px}h2{font-size:15px}
 table{font-size:11px}tr,li,.kpi,h2,h3{break-inside:avoid}h2,h3{break-after:avoid}
 summary{list-style:none;color:var(--muted)}summary::-webkit-details-marker{display:none}
