@@ -1,0 +1,171 @@
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '#');
+const kst = (d) => (d ? new Date(d).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16) : '');
+const SRC = { news: '뉴스', naver_news: '뉴스(네이버)', blog: '블로그', cafe: '카페', homepage: '홈페이지' };
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `오류 (HTTP ${res.status})`);
+  return data;
+}
+
+// ── 탭 ──
+let customers = [];
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
+  for (const t of ['reports', 'customers', 'people']) $('#tab-' + t).hidden = t !== b.dataset.tab;
+  ({ reports: loadReports, customers: loadCustomers, people: loadPeople })[b.dataset.tab]();
+});
+
+// ── 상태·실행 ──
+let wasRunning = false;
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    const [m, h] = s.cron.split(' ');
+    const when = /^\d+$/.test(m) && /^\d+$/.test(h) ? `매일 ${h.padStart(2, '0')}:${m.padStart(2, '0')}` : s.cron;
+    $('#status').innerHTML =
+      `<span><i class="dot ${s.llm.ok ? 'ok' : 'warn'}"></i>AI 요약: ${esc(s.llm.ok ? s.llm.note : s.llm.note + ' (요약 없이 목록만)')}</span>` +
+      `<span><i class="dot ${s.naver ? 'ok' : 'warn'}"></i>블로그·카페: ${s.naver ? '수집' : '네이버 키 미설정'}</span>` +
+      `<span><i class="dot ok"></i>자동 리포트: ${esc(when)}</span>` +
+      (s.lastRun ? `<span>최근 실행: ${esc(kst(s.lastRun.started_at))} ${s.lastRun.status === 'error' ? '<b style="color:var(--warn)">실패</b>' : s.lastRun.status === 'ok' ? '완료' : '진행 중'}</span>` : '');
+    $('#runBtn').disabled = s.running;
+    $('#runBtn').textContent = s.running ? '수집 중…' : '지금 수집·리포트';
+    if (wasRunning && !s.running) { loadReports(true); if (!$('#tab-customers').hidden) loadCustomers(); if (!$('#tab-people').hidden) loadPeople(); }
+    wasRunning = s.running;
+  } catch { $('#status').textContent = '서버 연결 끊김'; }
+}
+$('#runBtn').onclick = async () => {
+  try { await api('/api/run', 'POST'); wasRunning = true; } catch (e) { alert(e.message); }
+  loadStatus();
+};
+setInterval(loadStatus, 4000);
+
+// ── 리포트 ──
+let currentReport = null;
+async function loadReports(pickLatest) {
+  const list = await api('/api/reports');
+  if (pickLatest || !list.some((r) => r.id === currentReport)) currentReport = list[0]?.id ?? null;
+  const TR = { schedule: '자동', manual: '수동', catchup: '자동(보충)' };
+  $('#reportList').innerHTML = list.map((r) =>
+    `<div data-id="${r.id}" class="${r.id === currentReport ? 'on' : ''}">${esc(r.report_date)} <span class="tag">${TR[r.trigger] || ''}</span>
+     <small>${esc(kst(r.created_at).slice(11))} 생성 · 신규 ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small></div>`).join('');
+  $('#reportList').querySelectorAll('div').forEach((d) => d.onclick = () => { currentReport = Number(d.dataset.id); loadReports(); });
+  $('#reportFrame').hidden = !currentReport;
+  $('#reportEmpty').textContent = currentReport ? '' : '아직 리포트가 없습니다. [고객] 탭에서 고객을 등록한 뒤 [지금 수집·리포트]를 누르세요.';
+  const src = currentReport ? `/api/reports/${currentReport}/html` : 'about:blank';
+  if ($('#reportFrame').getAttribute('src') !== src) $('#reportFrame').setAttribute('src', src);
+}
+
+// ── 대화상자 ──
+function openForm(title, fields, values, onSave, onDelete) {
+  const f = $('#dlgForm');
+  f.innerHTML = `<h3>${esc(title)}</h3>` + fields.map((x) => {
+    const v = esc(values[x.key] ?? '');
+    const input = x.options ? `<select name="${x.key}">${x.options.map((o) => `<option value="${esc(o[0])}"${String(values[x.key]) === String(o[0]) ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`
+      : x.area ? `<textarea name="${x.key}" rows="2">${v}</textarea>`
+      : `<input name="${x.key}" value="${v}" placeholder="${esc(x.ph || '')}">`;
+    return `<label>${esc(x.label)}${input}</label>`;
+  }).join('') + `<div class="err"></div><div class="btns">${onDelete ? '<button type="button" id="dlgDel">삭제</button>' : ''}<button type="button" id="dlgCancel">취소</button><button type="submit" class="primary">저장</button></div>`;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await onSave(Object.fromEntries(new FormData(f))); $('#dlg').close(); } catch (err) { f.querySelector('.err').textContent = err.message; }
+  };
+  $('#dlgCancel').onclick = () => $('#dlg').close();
+  if (onDelete) $('#dlgDel').onclick = async () => { if (confirm('삭제하면 수집된 자료도 함께 지워집니다. 삭제할까요?')) { await onDelete(); $('#dlg').close(); } };
+  $('#dlg').showModal();
+}
+
+// ── 고객 ──
+const CUSTOMER_FIELDS = [
+  { key: 'name', label: '고객명 (검색어로 사용)', ph: '예: 한국항공우주산업' },
+  { key: 'type', label: '구분', options: [['회사', '회사'], ['기관', '기관']] },
+  { key: 'aliases', label: '별칭·약칭 (쉼표로 구분)', ph: '예: KAI, 카이' },
+  { key: 'homepage_url', label: '홈페이지 주소', ph: 'https://' },
+  { key: 'news_url', label: '공지·보도자료 페이지 주소 (있으면)', ph: 'https://' },
+  { key: 'memo', label: '관심사항 (AI 요약 시 참고)', area: true },
+  { key: 'active', label: '수집', options: [['1', '수집함'], ['0', '일시 중지']] },
+];
+async function loadCustomers() {
+  customers = await api('/api/customers');
+  $('#customerTable').innerHTML = `<tr><th>고객</th><th>구분</th><th>홈페이지</th><th>누적 자료</th><th>인물</th><th>최근 수집</th><th></th></tr>` +
+    (customers.length ? customers.map((c) => `<tr>
+      <td><b>${esc(c.name)}</b>${c.aliases ? ` <span class="dim">(${esc(c.aliases)})</span>` : ''}${c.active ? '' : ' <span class="tag cand">중지</span>'}</td>
+      <td>${esc(c.type)}</td>
+      <td>${c.homepage_url ? `<a href="${esc(safeUrl(c.homepage_url))}" target="_blank" rel="noopener noreferrer">열기</a>` : '<span class="dim">-</span>'}</td>
+      <td>${c.item_count}</td><td>${c.people_count}</td><td>${esc(kst(c.last_collected)) || '<span class="dim">-</span>'}</td>
+      <td class="act"><button class="small" data-act="${c.id}">동정 보기</button> <button class="small" data-edit="${c.id}">수정</button></td></tr>`).join('')
+      : `<tr><td colspan="7" class="dim">등록된 고객이 없습니다. [+ 고객 등록]으로 추가하세요.</td></tr>`);
+  $('#customerTable').querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => editCustomer(customers.find((c) => c.id == b.dataset.edit)));
+  $('#customerTable').querySelectorAll('[data-act]').forEach((b) => b.onclick = () => showActivity(customers.find((c) => c.id == b.dataset.act)));
+}
+function editCustomer(c) {
+  openForm(c ? '고객 수정' : '고객 등록', CUSTOMER_FIELDS, c ? { ...c, active: String(c.active) } : { type: '회사', active: '1' },
+    async (v) => { v.active = v.active === '1'; await api(c ? `/api/customers/${c.id}` : '/api/customers', c ? 'PUT' : 'POST', v); loadCustomers(); },
+    c ? async () => { await api(`/api/customers/${c.id}`, 'DELETE'); $('#activity').hidden = true; loadCustomers(); } : null);
+}
+$('#addCustomer').onclick = () => editCustomer(null);
+
+async function showActivity(c) {
+  const a = await api(`/api/customers/${c.id}/activity`);
+  const days = [...Array(14)].map((_, i) => new Date(Date.now() - (13 - i) * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }));
+  const counts = days.map((d) => a.daily.find((x) => x.d === d)?.n ?? 0);
+  const max = Math.max(1, ...counts);
+  $('#activity').hidden = false;
+  $('#activity').innerHTML = `<h2>${esc(c.name)} — 최근 동정</h2>
+    <h3 style="margin-top:14px">최근 14일 언급량 (수집 자료 건수)</h3>
+    <div class="bars">${counts.map((n) => `<div style="height:${(n / max) * 100}%">${n ? `<span>${n}</span>` : ''}</div>`).join('')}</div>
+    <div class="axis">${days.map((d) => `<span>${d.slice(8)}</span>`).join('')}</div>
+    <ul class="timeline">${a.items.length ? a.items.map((i) => `<li${i.relevant ? '' : ' class="dim"'}><span class="tag">${esc(SRC[i.source] || i.source)}</span>
+      <a href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>
+      <span class="dim"> ${esc(i.publisher)} · ${esc(kst(i.published_at || i.collected_at))}</span></li>`).join('') : '<li class="dim">수집된 자료가 없습니다.</li>'}</ul>`;
+  $('#activity').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ── 인물 ──
+async function loadPeople() {
+  if (!customers.length) customers = await api('/api/customers');
+  const sel = $('#peopleFilter'), cur = sel.value;
+  sel.innerHTML = `<option value="">전체 고객</option>` + customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  sel.value = cur;
+  const people = await api('/api/people' + (sel.value ? `?customer_id=${sel.value}` : ''));
+  $('#peopleTable').innerHTML = `<tr><th>고객</th><th>이름</th><th>직함</th><th>부서</th><th>상태</th><th>최근 동정</th><th></th></tr>` +
+    (people.length ? people.map((p) => `<tr>
+      <td>${esc(p.customer_name)}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.title)}</td><td>${esc(p.dept)}</td>
+      <td><span class="tag ${p.status === 'confirmed' ? 'ok' : 'cand'}">${p.status === 'confirmed' ? '확정' : '후보'}</span></td>
+      <td>${p.last_event ? `${esc(p.last_event.slice(0, 90))} <span class="dim">${esc(kst(p.last_event_at).slice(0, 10))}</span>` : '<span class="dim">-</span>'}</td>
+      <td class="act">${p.status === 'confirmed' ? '' : `<button class="small" data-ok="${p.id}">확정</button> `}<button class="small" data-ev="${p.id}">이력</button> <button class="small" data-edit="${p.id}">수정</button></td></tr>`).join('')
+      : `<tr><td colspan="7" class="dim">인물이 없습니다. 직접 등록하거나, 수집 후 자동 추출된 후보를 확인하세요.</td></tr>`);
+  const find = (id) => people.find((p) => p.id == id);
+  $('#peopleTable').querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => editPerson(find(b.dataset.edit)));
+  $('#peopleTable').querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => { const p = find(b.dataset.ok); await api(`/api/people/${p.id}`, 'PUT', { ...p, status: 'confirmed' }); loadPeople(); });
+  $('#peopleTable').querySelectorAll('[data-ev]').forEach((b) => b.onclick = () => showEvents(find(b.dataset.ev)));
+}
+$('#peopleFilter').onchange = loadPeople;
+function editPerson(p) {
+  if (!p && !customers.length) return alert('먼저 고객을 등록하세요.');
+  const fields = [
+    ...(p ? [] : [{ key: 'customer_id', label: '소속 고객', options: customers.map((c) => [c.id, c.name]) }]),
+    { key: 'name', label: '이름' }, { key: 'title', label: '직함', ph: '예: 대표이사' }, { key: 'dept', label: '부서' },
+    { key: 'status', label: '상태', options: [['confirmed', '확정'], ['candidate', '후보(미확인)']] },
+    { key: 'note', label: '메모', area: true },
+  ];
+  openForm(p ? '인물 수정' : '인물 등록', fields, p || { status: 'confirmed', customer_id: $('#peopleFilter').value || customers[0]?.id },
+    async (v) => { await api(p ? `/api/people/${p.id}` : '/api/people', p ? 'PUT' : 'POST', v); loadPeople(); },
+    p ? async () => { await api(`/api/people/${p.id}`, 'DELETE'); $('#personEvents').hidden = true; loadPeople(); } : null);
+}
+$('#addPerson').onclick = () => editPerson(null);
+async function showEvents(p) {
+  const ev = await api(`/api/people/${p.id}/events`);
+  $('#personEvents').hidden = false;
+  $('#personEvents').innerHTML = `<h2>${esc(p.name)} ${esc(p.title)} — 동정 이력</h2><ul class="timeline">` +
+    (ev.length ? ev.map((e) => `<li><span class="tag">${esc(e.event_type)}</span> ${esc(e.summary)}
+      ${e.item_url ? `<a href="${esc(safeUrl(e.item_url))}" target="_blank" rel="noopener noreferrer">원문</a>` : ''} <span class="dim">${esc(kst(e.created_at))}</span></li>`).join('')
+      : '<li class="dim">기록된 동정이 없습니다.</li>') + '</ul>';
+  $('#personEvents').scrollIntoView({ behavior: 'smooth' });
+}
+
+loadStatus();
+loadReports(true);

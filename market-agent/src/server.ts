@@ -1,0 +1,133 @@
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { join } from 'node:path';
+import { config, ROOT } from './config.js';
+import { all, get, run, nowIso, type Customer, type Person } from './db.js';
+import { cleanupStaleRuns, isRunning, runDaily } from './pipeline.js';
+import { startScheduler } from './scheduler.js';
+import { llmStatus } from './llm.js';
+import { isHttpUrl } from './util.js';
+
+const app = Fastify({ logger: { level: 'warn' } });
+app.register(fastifyStatic, { root: join(ROOT, 'public') });
+
+const str = (v: unknown, max = 500) => String(v ?? '').trim().slice(0, max);
+const url = (v: unknown) => { const s = str(v); return s && isHttpUrl(s) ? s : ''; };
+const bad = (reply: any, msg: string) => reply.code(400).send({ error: msg });
+
+// ── 고객 ─────────────────────────────────────────
+app.get('/api/customers', () => all(`
+  SELECT c.*,
+    (SELECT COUNT(*) FROM items i WHERE i.customer_id=c.id AND i.is_baseline=0) item_count,
+    (SELECT COUNT(*) FROM people p WHERE p.customer_id=c.id) people_count,
+    (SELECT MAX(collected_at) FROM items i WHERE i.customer_id=c.id) last_collected
+  FROM customers c ORDER BY c.name`));
+
+function customerBody(b: any) {
+  return {
+    name: str(b?.name, 100), type: ['회사', '기관'].includes(b?.type) ? b.type : '회사',
+    homepage_url: url(b?.homepage_url), news_url: url(b?.news_url),
+    aliases: str(b?.aliases, 200), memo: str(b?.memo, 500), active: b?.active === false || b?.active === 0 ? 0 : 1,
+  };
+}
+app.post('/api/customers', (req, reply) => {
+  const c = customerBody(req.body);
+  if (!c.name) return bad(reply, '고객명을 입력하세요.');
+  if (get('SELECT 1 FROM customers WHERE name=?', c.name)) return bad(reply, '이미 등록된 고객입니다.');
+  const r = run(`INSERT INTO customers (name,type,homepage_url,news_url,aliases,memo,active,created_at) VALUES (?,?,?,?,?,?,?,?)`,
+    c.name, c.type, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, nowIso());
+  return { id: Number(r.lastInsertRowid) };
+});
+app.put<{ Params: { id: string } }>('/api/customers/:id', (req, reply) => {
+  const c = customerBody(req.body);
+  if (!c.name) return bad(reply, '고객명을 입력하세요.');
+  if (get('SELECT 1 FROM customers WHERE name=? AND id<>?', c.name, req.params.id)) return bad(reply, '같은 이름의 고객이 있습니다.');
+  run(`UPDATE customers SET name=?,type=?,homepage_url=?,news_url=?,aliases=?,memo=?,active=? WHERE id=?`,
+    c.name, c.type, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, req.params.id);
+  return { ok: true };
+});
+app.delete<{ Params: { id: string } }>('/api/customers/:id', (req) => {
+  run('DELETE FROM customers WHERE id=?', req.params.id);
+  return { ok: true };
+});
+
+// 고객 상세: 최근 자료(타임라인) + 14일 언급량
+app.get<{ Params: { id: string } }>('/api/customers/:id/activity', (req) => ({
+  items: all(`SELECT id, source, category, title, url, publisher, published_at, collected_at, relevant FROM items
+              WHERE customer_id=? AND is_baseline=0 ORDER BY COALESCE(published_at, collected_at) DESC LIMIT 100`, req.params.id),
+  daily: all(`SELECT date(COALESCE(published_at, collected_at), '+9 hours') d, COUNT(*) n FROM items
+              WHERE customer_id=? AND is_baseline=0 AND relevant=1
+                AND COALESCE(published_at, collected_at) >= datetime('now','-14 days')
+              GROUP BY d ORDER BY d`, req.params.id),
+}));
+
+// ── 인물 ─────────────────────────────────────────
+app.get<{ Querystring: { customer_id?: string } }>('/api/people', (req) => {
+  const where = req.query.customer_id ? 'WHERE p.customer_id=?' : '';
+  const args = req.query.customer_id ? [req.query.customer_id] : [];
+  return all(`
+    SELECT p.*, c.name customer_name,
+      (SELECT e.event_type || ' — ' || e.summary FROM people_events e WHERE e.person_id=p.id ORDER BY e.id DESC LIMIT 1) last_event,
+      (SELECT MAX(e.created_at) FROM people_events e WHERE e.person_id=p.id) last_event_at
+    FROM people p JOIN customers c ON c.id=p.customer_id ${where}
+    ORDER BY c.name, p.status DESC, p.name`, ...args);
+});
+app.get<{ Params: { id: string } }>('/api/people/:id/events', (req) => all(`
+  SELECT e.event_type, e.summary, e.created_at, i.title item_title, i.url item_url
+  FROM people_events e LEFT JOIN items i ON i.id=e.item_id WHERE e.person_id=? ORDER BY e.id DESC LIMIT 50`, req.params.id));
+
+function personBody(b: any) {
+  return {
+    name: str(b?.name, 40), title: str(b?.title, 40), dept: str(b?.dept, 60), note: str(b?.note, 500),
+    status: b?.status === 'candidate' ? 'candidate' : 'confirmed',
+  };
+}
+app.post('/api/people', (req, reply) => {
+  const b: any = req.body; const p = personBody(b);
+  if (!p.name) return bad(reply, '이름을 입력하세요.');
+  if (!get<Customer>('SELECT * FROM customers WHERE id=?', b?.customer_id)) return bad(reply, '고객을 선택하세요.');
+  if (get('SELECT 1 FROM people WHERE customer_id=? AND name=?', b.customer_id, p.name)) return bad(reply, '이미 등록된 인물입니다.');
+  const r = run(`INSERT INTO people (customer_id,name,title,dept,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+    b.customer_id, p.name, p.title, p.dept, p.status, p.note, nowIso(), nowIso());
+  return { id: Number(r.lastInsertRowid) };
+});
+app.put<{ Params: { id: string } }>('/api/people/:id', (req, reply) => {
+  const cur = get<Person>('SELECT * FROM people WHERE id=?', req.params.id);
+  if (!cur) return reply.code(404).send({ error: '없는 인물입니다.' });
+  const p = personBody(req.body);
+  if (!p.name) return bad(reply, '이름을 입력하세요.');
+  if (get('SELECT 1 FROM people WHERE customer_id=? AND name=? AND id<>?', cur.customer_id, p.name, cur.id)) return bad(reply, '같은 이름의 인물이 있습니다.');
+  run(`UPDATE people SET name=?,title=?,dept=?,status=?,note=?,updated_at=? WHERE id=?`,
+    p.name, p.title, p.dept, p.status, p.note, nowIso(), cur.id);
+  return { ok: true };
+});
+app.delete<{ Params: { id: string } }>('/api/people/:id', (req) => {
+  run('DELETE FROM people WHERE id=?', req.params.id);
+  return { ok: true };
+});
+
+// ── 리포트·실행 ──────────────────────────────────
+app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name FROM reports ORDER BY id DESC LIMIT 60`));
+app.get<{ Params: { id: string } }>('/api/reports/:id/html', (req, reply) => {
+  const r = get<{ html: string }>('SELECT html FROM reports WHERE id=?', req.params.id);
+  if (!r) return reply.code(404).send('리포트가 없습니다.');
+  return reply.type('text/html; charset=utf-8').header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'").send(r.html);
+});
+app.post('/api/run', (_req, reply) => {
+  if (isRunning()) return reply.code(409).send({ error: '이미 실행 중입니다.' });
+  runDaily('manual').catch((e) => app.log.error(e));
+  return reply.code(202).send({ started: true });
+});
+app.get('/api/status', async () => ({
+  running: isRunning(),
+  llm: await llmStatus(),
+  naver: !!(config.naverId && config.naverSecret),
+  cron: config.reportCron,
+  lastRun: get(`SELECT * FROM runs ORDER BY id DESC LIMIT 1`) ?? null,
+}));
+
+cleanupStaleRuns();
+await app.listen({ host: config.host, port: config.port });
+console.log(`시장분석 Agent 실행 중 → http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`);
+console.log(`자동 리포트: ${config.reportCron} (한국시간) · 리포트 폴더: ${config.reportsDir}`);
+startScheduler((m) => console.log(`[${new Date().toLocaleString('sv-SE', { timeZone: config.timezone })}] ${m}`));

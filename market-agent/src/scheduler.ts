@@ -1,0 +1,23 @@
+import cron from 'node-cron';
+import { config } from './config.js';
+import { hasScheduledReportToday, runDaily } from './pipeline.js';
+
+/** 매일 정해진 시각(기본 07:00 KST)에 리포트를 만든다. */
+export function startScheduler(log: (msg: string) => void) {
+  if (!cron.validate(config.reportCron)) throw new Error(`REPORT_CRON 형식 오류: ${config.reportCron}`);
+  cron.schedule(config.reportCron, () => {
+    runDaily('schedule').then((r) => log(r ? `자동 리포트 생성 완료 (#${r.reportId})` : '이미 실행 중이라 건너뜀'))
+      .catch((e) => log(`자동 리포트 실패: ${e.message}`));
+  }, { timezone: config.timezone });
+
+  // PC가 예약 시각에 꺼져 있었다면, 켜진 직후 그날 리포트를 보충 생성한다.
+  const [min, hour] = config.reportCron.split(/\s+/).map(Number);
+  if (Number.isInteger(min) && Number.isInteger(hour)) {
+    const now = new Date().toLocaleTimeString('en-GB', { timeZone: config.timezone, hour12: false });
+    const [h, m] = now.split(':').map(Number);
+    if (h * 60 + m > hour * 60 + min && !hasScheduledReportToday()) {
+      log('오늘 예약 리포트가 없어 지금 보충 생성합니다.');
+      runDaily('catchup').catch((e) => log(`보충 리포트 실패: ${e.message}`));
+    }
+  }
+}

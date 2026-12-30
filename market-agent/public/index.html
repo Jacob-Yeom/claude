@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>시장분석 Agent</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">시장분석 Agent <span>고객 동정 모니터링</span></div>
+  <nav>
+    <button data-tab="reports" class="on">리포트</button>
+    <button data-tab="customers">고객</button>
+    <button data-tab="people">인물</button>
+  </nav>
+  <div class="status" id="status"></div>
+  <button id="runBtn" class="primary">지금 수집·리포트</button>
+</header>
+
+<main>
+  <section id="tab-reports">
+    <div class="split">
+      <aside><h3>리포트 이력</h3><div id="reportList" class="list"></div></aside>
+      <div class="viewer"><iframe id="reportFrame" title="리포트" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"></iframe><div id="reportEmpty" class="empty"></div></div>
+    </div>
+  </section>
+
+  <section id="tab-customers" hidden>
+    <div class="toolbar"><h2>타깃 고객</h2><button class="primary" id="addCustomer">+ 고객 등록</button></div>
+    <table id="customerTable"></table>
+    <div id="activity" class="card" hidden></div>
+  </section>
+
+  <section id="tab-people" hidden>
+    <div class="toolbar"><h2>인물</h2>
+      <select id="peopleFilter"></select>
+      <button class="primary" id="addPerson">+ 인물 등록</button></div>
+    <p class="hint">'후보'는 보도에서 자동 추출된 미확인 인물입니다. 확인 후 '확정'하면 매일 이름으로 추가 검색합니다. 공개 보도에 나온 직함·인사 동정만 다룹니다.</p>
+    <table id="peopleTable"></table>
+    <div id="personEvents" class="card" hidden></div>
+  </section>
+</main>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+// 모의 서버(Google 뉴스·네이버·Ollama·홈페이지)로 수집→분석→리포트 전 과정을 검증한다.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import { mkdtempSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+let server: Server;
+let base = '';
+let ollamaUp = true;
+let homepageLinks = ['<a href="/notice/1">2026년 상반기 신입사원 공개채용 안내</a>'];
+const now = new Date().toUTCString();
+const old = new Date(Date.now() - 30 * 86400_000).toUTCString();
+
+const rss = (items: string) => `<?xml version="1.0"?><rss><channel>${items}</channel></rss>`;
+const item = (t: string, link: string, date: string) =>
+  `<item><title>${t} - 테스트일보</title><link>${link}</link><pubDate>${date}</pubDate><source url="https://t.example">테스트일보</source></item>`;
+
+before(async () => {
+  server = createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x');
+    const q = u.searchParams.get('q') ?? '';
+    if (u.pathname === '/rss/search') {
+      res.setHeader('content-type', 'application/xml; charset=utf-8');
+      if (q.includes('선임')) return res.end(rss(item('가나테크, 신임 대표이사에 김철수 전 부사장 선임', 'https://n.example/2', now)));
+      return res.end(rss(
+        item('가나테크, 국방 AI 사업 300억 수주', 'https://n.example/1', now) +
+        item('가나테크 &amp; 다라시스템 MOU 체결', 'https://n.example/3', now) +
+        item('가나테크 옛날 기사', 'https://n.example/old', old)));
+    }
+    if (u.pathname.startsWith('/v1/search/')) {
+      assert.equal(req.headers['x-naver-client-id'], 'test-id');
+      res.setHeader('content-type', 'application/json');
+      if (u.pathname.includes('blog')) return res.end(JSON.stringify({ items: [
+        { title: '<b>가나테크</b> 면접 후기', link: 'https://blog.example/1', description: '가나테크 2차 면접을 봤다', bloggername: '취준생', postdate: new Date().toISOString().slice(0, 10).replace(/-/g, '') },
+        { title: '맛집 탐방', link: 'https://blog.example/2', description: '무관한 글', bloggername: 'x', postdate: '20260101' }] }));
+      if (u.pathname.includes('cafe')) return res.end(JSON.stringify({ items: [
+        { title: '가나테크 연봉 어떤가요', link: 'https://cafe.example/1', description: '가나테크 질문', cafename: '직장인카페' }] }));
+      return res.end(JSON.stringify({ items: [] }));
+    }
+    if (u.pathname === '/api/tags') {
+      if (!ollamaUp) { res.statusCode = 500; return res.end(); }
+      return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b' }] }));
+    }
+    if (u.pathname === '/api/chat') {
+      return res.end(JSON.stringify({ message: { content: JSON.stringify({
+        highlights: [{ text: '국방 AI 사업 300억 규모 수주', refs: [1] }, { text: '근거 없는 지어낸 문장', refs: [99] }],
+        implication: { text: '대표 교체 직후로 신규 제안 적기', refs: [1] },
+        people: [{ name: '김철수', title: '대표이사', event: '신임 대표이사 선임', ref: 3 }, { name: '박영희', title: '상무', event: '자료에 없는 인물', ref: 1 }],
+        irrelevant: [],
+      }) } }));
+    }
+    if (u.pathname === '/home') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(`<html><body><a href="/about">회사소개</a>${homepageLinks.join('')}</body></html>`);
+    }
+    res.statusCode = 404; res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const dir = mkdtempSync(join(tmpdir(), 'ma-test-'));
+  Object.assign(process.env, {
+    DATA_DIR: join(dir, 'data'), REPORTS_DIR: join(dir, 'reports'),
+    GOOGLE_NEWS_BASE: base, NAVER_API_BASE: base, OLLAMA_URL: base, OLLAMA_MODEL: 'qwen3.5:9b',
+    NAVER_CLIENT_ID: 'test-id', NAVER_CLIENT_SECRET: 'test-secret', LOOKBACK_DAYS: '2',
+  });
+});
+after(() => server.close());
+
+test('수집 → 요약 → 인물 후보 → 리포트', async () => {
+  const { run, all, get } = await import('../src/db.js');
+  const { runDaily } = await import('../src/pipeline.js');
+  const { config } = await import('../src/config.js');
+  run(`INSERT INTO customers (name, homepage_url, created_at) VALUES ('가나테크', ?, 'x')`, `${base}/home`);
+
+  const r1 = await runDaily('manual');
+  const rep1 = get<any>('SELECT * FROM reports WHERE id=?', r1!.reportId)!;
+  const titles = all<any>('SELECT title, source, is_baseline FROM items ORDER BY id');
+  // 오래된 기사·무관 블로그는 제외, 날짜 없는 카페·홈페이지 첫 수집분은 기준선
+  assert.ok(!titles.some((t) => t.title.includes('옛날') || t.title.includes('맛집')));
+  assert.ok(titles.filter((t) => ['cafe', 'homepage'].includes(t.source)).every((t) => t.is_baseline === 1));
+  assert.equal(rep1.item_count, 4);                       // 뉴스 3 + 블로그 1
+  assert.match(rep1.html, /가나테크 &amp; 다라시스템/);    // 엔티티 복원 후 재이스케이프
+  assert.match(rep1.html, /300억 규모 수주/);
+  assert.doesNotMatch(rep1.html, /지어낸 문장/);          // 근거 번호가 없는 문장은 버린다
+  assert.ok(existsSync(join(config.reportsDir, rep1.file_name)));
+  assert.match(rep1.file_name, /^[\x21-\x7e]+$/);         // ASCII 파일명
+
+  const people = all<any>('SELECT name, title, status FROM people');
+  assert.deepEqual(people.map((p) => ({ ...p })), [{ name: '김철수', title: '대표이사', status: 'candidate' }]); // 박영희는 자료에 없어 제외
+
+  // 2회차: 같은 자료는 다시 오르지 않고, 홈페이지 새 글만 오른다.
+  homepageLinks.push('<a href="/notice/2">가나테크, 방산 전시회 참가 안내 공지</a>');
+  const r2 = await runDaily('manual');
+  const rep2 = get<any>('SELECT * FROM reports WHERE id=?', r2!.reportId)!;
+  assert.equal(rep2.item_count, 1);
+  assert.match(rep2.html, /방산 전시회 참가/);
+});
+
+test('Ollama가 꺼져 있어도 목록 리포트는 생성되고, 규칙으로 인물 후보를 뽑는다', async () => {
+  const { run, get, all } = await import('../src/db.js');
+  const { runDaily } = await import('../src/pipeline.js');
+  ollamaUp = false;
+  run(`DELETE FROM items`); run(`DELETE FROM people`);
+  const r = await runDaily('manual');
+  const rep = get<any>('SELECT * FROM reports WHERE id=?', r!.reportId)!;
+  assert.equal(rep.llm_used, 0);
+  assert.match(rep.html, /AI 요약 미사용/);
+  assert.deepEqual(all<any>('SELECT name FROM people').map((p) => p.name), ['김철수']);
+});
+
+test('규칙 기반 인물 추출의 오탐 방지', async () => {
+  const { rulePeople } = await import('../src/analyze.js');
+  const mk = (title: string, id: number) => ({ id, title, snippet: '' } as any);
+  const out = rulePeople([mk('가나테크 신임 대표 취임식 개최', 1), mk('이영수 가나테크 부사장 "수출 확대"', 2), mk('홍길동 상무, 전무 승진', 3)], ['가나테크']);
+  assert.deepEqual(out.map((p) => `${p.name}/${p.title}`).sort(), ['이영수/부사장', '홍길동/상무']);
+});

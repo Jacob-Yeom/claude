@@ -1,0 +1,55 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { config, kstDate } from './config.js';
+import { all, get, run, nowIso, type Customer } from './db.js';
+import { collectCustomer } from './collectors/index.js';
+import { analyzeCustomer } from './analyze.js';
+import { applyFindings } from './people.js';
+import { llmStatus } from './llm.js';
+import { renderReport, type CustomerSection } from './report.js';
+
+let running = false;
+export const isRunning = () => running;
+
+/** 전체 고객 수집 → 분석 → 리포트 생성. 동시에 한 번만 실행된다. */
+export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Promise<{ reportId: number } | null> {
+  if (running) return null;
+  running = true;
+  const runId = Number(run(`INSERT INTO runs (started_at, trigger, status) VALUES (?,?, 'running')`, nowIso(), trigger).lastInsertRowid);
+  try {
+    const llm = await llmStatus();
+    const customers = all<Customer>('SELECT * FROM customers WHERE active=1 ORDER BY name');
+    const sections: CustomerSection[] = [];
+    for (const customer of customers) {
+      const { newItems, statuses } = await collectCustomer(customer);
+      const analysis = await analyzeCustomer(customer, newItems, llm.ok);
+      const events = applyFindings(customer, analysis.people, newItems);
+      sections.push({ customer, items: newItems, analysis, events, statuses });
+    }
+    sections.sort((a, b) => b.items.length - a.items.length);
+    const date = kstDate();
+    const createdAt = nowIso();
+    const html = renderReport({ date, createdAt, trigger: trigger === 'manual' ? 'manual' : 'schedule', llmNote: llm.note, llmOk: llm.ok, sections });
+    const itemCount = sections.reduce((n, s) => n + s.items.length, 0);
+    const fileName = `report-${date}-${createdAt.slice(11, 19).replace(/:/g, '')}.html`;
+    writeFileSync(join(config.reportsDir, fileName), html, 'utf8');
+    const reportId = Number(run(
+      `INSERT INTO reports (report_date, created_at, trigger, llm_used, item_count, file_name, html) VALUES (?,?,?,?,?,?,?)`,
+      date, createdAt, trigger, llm.ok ? 1 : 0, itemCount, fileName, html).lastInsertRowid);
+    run(`UPDATE runs SET finished_at=?, status='ok', detail=? WHERE id=?`, nowIso(), `고객 ${customers.length}곳, 신규 ${itemCount}건`, runId);
+    return { reportId };
+  } catch (e: any) {
+    run(`UPDATE runs SET finished_at=?, status='error', detail=? WHERE id=?`, nowIso(), String(e?.stack ?? e).slice(0, 1000), runId);
+    throw e;
+  } finally {
+    running = false;
+  }
+}
+
+/** 서버가 비정상 종료돼 'running'으로 남은 기록을 정리한다. */
+export function cleanupStaleRuns() {
+  run(`UPDATE runs SET status='error', finished_at=?, detail='서버 종료로 중단됨' WHERE status='running'`, nowIso());
+}
+
+export const hasScheduledReportToday = () =>
+  !!get(`SELECT 1 FROM reports WHERE report_date=? AND trigger IN ('schedule','catchup') LIMIT 1`, kstDate());

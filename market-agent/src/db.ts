@@ -1,0 +1,103 @@
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { config } from './config.js';
+
+export const db = new DatabaseSync(join(config.dataDir, 'market-agent.db'));
+db.exec(`
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL DEFAULT '회사',
+  homepage_url TEXT NOT NULL DEFAULT '',
+  news_url TEXT NOT NULL DEFAULT '',
+  aliases TEXT NOT NULL DEFAULT '',
+  memo TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,           -- news | naver_news | blog | cafe | homepage
+  category TEXT NOT NULL,         -- news(동정) | people(인사)
+  title TEXT NOT NULL,
+  title_key TEXT NOT NULL,
+  url TEXT NOT NULL,
+  snippet TEXT NOT NULL DEFAULT '',
+  publisher TEXT NOT NULL DEFAULT '',
+  published_at TEXT,
+  collected_at TEXT NOT NULL,
+  is_baseline INTEGER NOT NULL DEFAULT 0,  -- 최초 수집 시 기준선(리포트 제외)
+  relevant INTEGER NOT NULL DEFAULT 1,     -- LLM이 무관하다고 본 자료는 0
+  UNIQUE(customer_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_items_cust ON items(customer_id, collected_at);
+
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  dept TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'candidate',  -- candidate(자동 추출, 미확인) | confirmed(사용자 확정)
+  note TEXT NOT NULL DEFAULT '',
+  source_url TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(customer_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS people_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+  event_type TEXT NOT NULL,       -- 신규 식별 | 직함 변경 감지 | 인사 동정 | 언급
+  summary TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(person_id, item_id, event_type)
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_date TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  llm_used INTEGER NOT NULL,
+  item_count INTEGER NOT NULL,
+  file_name TEXT NOT NULL,
+  html TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  trigger TEXT NOT NULL,
+  status TEXT NOT NULL,           -- running | ok | error
+  detail TEXT NOT NULL DEFAULT ''
+);
+`);
+
+export interface Customer {
+  id: number; name: string; type: string; homepage_url: string; news_url: string;
+  aliases: string; memo: string; active: number; created_at: string;
+}
+export interface Item {
+  id: number; customer_id: number; source: string; category: string; title: string;
+  title_key: string; url: string; snippet: string; publisher: string;
+  published_at: string | null; collected_at: string; is_baseline: number; relevant: number;
+}
+export interface Person {
+  id: number; customer_id: number; name: string; title: string; dept: string;
+  status: string; note: string; source_url: string; created_at: string; updated_at: string;
+}
+
+export const all = <T>(sql: string, ...p: any[]) => db.prepare(sql).all(...p) as T[];
+export const get = <T>(sql: string, ...p: any[]) => db.prepare(sql).get(...p) as T | undefined;
+export const run = (sql: string, ...p: any[]) => db.prepare(sql).run(...p);
+export const nowIso = () => new Date().toISOString();
