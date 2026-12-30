@@ -9,6 +9,7 @@ import { applyFindings } from './people.js';
 import { llmStatus } from './llm.js';
 import { renderReport, type CustomerSection, type ReportData } from './report.js';
 import { mailSubject, renderEmail, sendReport } from './mail.js';
+import { makePdf } from './pdf.js';
 
 let running = false;
 export const isRunning = () => running;
@@ -54,6 +55,7 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
     const reportId = Number(run(
       `INSERT INTO reports (report_date, created_at, trigger, llm_used, item_count, file_name, html, email_html, email_subject) VALUES (?,?,?,?,?,?,?,?,?)`,
       date, createdAt, trigger, llm.ok ? 1 : 0, itemCount, fileName, html, renderEmail(data), mailSubject(data)).lastInsertRowid);
+    if (config.pdfEnabled) await makePdf(reportId);   // 실패해도 리포트·메일은 계속 진행
     // 자동 리포트는 메일로 보낸다(수동 실행은 MAIL_ON_MANUAL=true일 때만). 발송 실패가 리포트 생성을 막지 않는다.
     // 등록된 고객이 없으면 보낼 내용이 없으므로 보내지 않는다.
     if (customers.length && (trigger !== 'manual' || config.mailOnManual)) await sendReport(reportId);

@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, existsSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -95,6 +95,11 @@ test('수집 → 요약 → 인물 후보 → 리포트', async () => {
   assert.doesNotMatch(rep1.html, /지어낸 문장/);          // 근거 번호가 없는 문장은 버린다
   assert.ok(existsSync(join(config.reportsDir, rep1.file_name)));
   assert.match(rep1.file_name, /^[\x21-\x7e]+$/);         // ASCII 파일명
+  const { findBrowser } = await import('../src/pdf.js');
+  if (findBrowser()) {                                    // Edge/Chrome이 있는 PC에서만 검증
+    assert.match(rep1.pdf_file, /^report-[\x21-\x7e]+\.pdf$/);
+    assert.equal(readFileSync(join(config.reportsDir, rep1.pdf_file)).subarray(0, 5).toString(), '%PDF-');
+  }
 
   const people = all<any>('SELECT name, title, status FROM people');
   assert.deepEqual(people.map((p) => ({ ...p })), [{ name: '김철수', title: '대표이사', status: 'candidate' }]); // 박영희는 자료에 없어 제외
@@ -191,9 +196,14 @@ test('메일 발송: 자동 리포트는 요약 본문 + 첨부로 발송되고,
   assert.match(m.html, /가나테크/);
   assert.match(m.html, /300억 규모 수주/);
   assert.doesNotMatch(m.html, /var\(--|<style/);            // 메일 본문은 인라인 스타일만
-  assert.equal(m.attachments.length, 1);
-  assert.match(m.attachments[0].filename, /^report-[\x21-\x7e]+\.html$/);
-  assert.match(m.attachments[0].content.toString('utf8'), /고객 동정 일일 리포트/);
+  const htmlAtt = m.attachments.find((a: any) => a.filename.endsWith('.html'));
+  assert.match(htmlAtt.filename, /^report-[\x21-\x7e]+\.html$/);
+  assert.match(htmlAtt.content.toString('utf8'), /고객 동정 일일 리포트/);
+  const { findBrowser } = await import('../src/pdf.js');
+  if (findBrowser()) {
+    const pdfAtt = m.attachments.find((a: any) => a.filename.endsWith('.pdf'));
+    assert.equal(pdfAtt.content.subarray(0, 5).toString(), '%PDF-');
+  }
   assert.match(get<any>('SELECT mail_status FROM reports WHERE id=?', auto!.reportId).mail_status, /^발송 완료 .*\(2명\)$/);
 
   // 메일 서버가 죽어 있어도 리포트는 생성되고, 실패 사유가 기록된다.
@@ -202,4 +212,11 @@ test('메일 발송: 자동 리포트는 요약 본문 + 첨부로 발송되고,
   const failed = await runDaily('schedule');
   assert.match(get<any>('SELECT mail_status FROM reports WHERE id=?', failed!.reportId).mail_status, /^발송 실패/);
   assert.equal((await sendReport(failed!.reportId)).ok, false);
+});
+
+test('인쇄용 변환: 접힌 유사 보도 목록을 펼치고 밝은 배경을 쓴다', async () => {
+  const { toPrintHtml } = await import('../src/pdf.js');
+  const out = toPrintHtml('<html><head><style>:root{--bg:#000}</style></head><body><details><summary>유사 보도 3건 펼치기</summary></details></body></html>');
+  assert.match(out, /<details open><summary>유사 보도 3건<\/summary>/);
+  assert.match(out, /--bg:#ffffff/);
 });

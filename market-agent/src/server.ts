@@ -7,6 +7,8 @@ import { cleanupStaleRuns, isRunning, runDaily } from './pipeline.js';
 import { startScheduler } from './scheduler.js';
 import { llmStatus } from './llm.js';
 import { mailConfigured, sendReport } from './mail.js';
+import { findBrowser, makePdf, pdfPath } from './pdf.js';
+import { createReadStream } from 'node:fs';
 import { isHttpUrl } from './util.js';
 
 const app = Fastify({ logger: { level: 'warn' } });
@@ -108,11 +110,17 @@ app.delete<{ Params: { id: string } }>('/api/people/:id', (req) => {
 });
 
 // ── 리포트·실행 ──────────────────────────────────
-app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status FROM reports ORDER BY id DESC LIMIT 60`));
+app.get('/api/reports', () => all(`SELECT id, report_date, created_at, trigger, llm_used, item_count, file_name, mail_status, pdf_file FROM reports ORDER BY id DESC LIMIT 60`));
 app.get<{ Params: { id: string } }>('/api/reports/:id/html', (req, reply) => {
   const r = get<{ html: string }>('SELECT html FROM reports WHERE id=?', req.params.id);
   if (!r) return reply.code(404).send('리포트가 없습니다.');
   return reply.type('text/html; charset=utf-8').header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'").send(r.html);
+});
+// PDF 내려받기: 아직 없으면 그 자리에서 만든다(이전에 만든 리포트도 가능).
+app.get<{ Params: { id: string } }>('/api/reports/:id/pdf', async (req, reply) => {
+  const r = await makePdf(Number(req.params.id));
+  if (!r.ok) return reply.code(503).type('text/plain; charset=utf-8').send(r.note);
+  return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${r.file}"`).send(createReadStream(pdfPath(r.file!)));
 });
 app.post<{ Params: { id: string } }>('/api/reports/:id/send', async (req, reply) => {
   if (!mailConfigured()) return bad(reply, '메일 설정이 없습니다. .env의 SMTP_HOST, MAIL_TO 등을 채운 뒤 서버를 다시 시작하세요.');
@@ -129,6 +137,7 @@ app.get('/api/status', async () => ({
   llm: await llmStatus(),
   naver: !!(config.naverId && config.naverSecret),
   mail: { ok: mailConfigured(), to: config.mailTo.length },
+  pdf: !!findBrowser(),
   cron: config.reportCron,
   lastRun: get(`SELECT * FROM runs ORDER BY id DESC LIMIT 1`) ?? null,
 }));
@@ -137,5 +146,6 @@ cleanupStaleRuns();
 await app.listen({ host: config.host, port: config.port });
 console.log(`시장분석 Agent 실행 중 → http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`);
 console.log(`자동 리포트: ${config.reportCron} (한국시간) · 리포트 폴더: ${config.reportsDir}`);
+console.log(findBrowser() ? `PDF 저장: ${findBrowser()}` : 'PDF 저장: Edge/Chrome을 찾지 못함(.env의 PDF_BROWSER)');
 console.log(mailConfigured() ? `메일 발송: ${config.mailTo.length}명` : '메일 발송: 설정 없음(.env의 SMTP_HOST, MAIL_TO)');
 startScheduler((m) => console.log(`[${new Date().toLocaleString('sv-SE', { timeZone: config.timezone })}] ${m}`));

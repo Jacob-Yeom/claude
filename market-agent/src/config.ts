@@ -28,6 +28,8 @@ export const config = {
   mailFrom: env('MAIL_FROM', env('SMTP_USER', '')),
   mailTo: env('MAIL_TO', '').split(/[,;\s]+/).filter((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a)),
   mailOnManual: env('MAIL_ON_MANUAL', 'false') === 'true',
+  pdfEnabled: env('PDF_ENABLED', 'true') === 'true',
+  pdfBrowser: env('PDF_BROWSER', ''),
   // 아래 두 값은 테스트에서 모의 서버로 바꾸기 위한 것으로, 평소에는 건드리지 않는다.
   googleNewsBase: env('GOOGLE_NEWS_BASE', 'https://news.google.com').replace(/\/$/, ''),
   naverApiBase: env('NAVER_API_BASE', 'https://openapi.naver.com').replace(/\/$/, ''),
