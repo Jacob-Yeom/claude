@@ -7,7 +7,8 @@ import { analyzeCustomer } from './analyze.js';
 import { clusterItems, FOLLOWUP_DAYS } from './cluster.js';
 import { applyFindings } from './people.js';
 import { llmStatus } from './llm.js';
-import { renderReport, type CustomerSection } from './report.js';
+import { renderReport, type CustomerSection, type ReportData } from './report.js';
+import { mailSubject, renderEmail, sendReport } from './mail.js';
 
 let running = false;
 export const isRunning = () => running;
@@ -45,13 +46,17 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
     sections.sort((a, b) => b.groups.length - a.groups.length);
     const date = kstDate();
     const createdAt = nowIso();
-    const html = renderReport({ date, createdAt, trigger: trigger === 'manual' ? 'manual' : 'schedule', llmNote: llm.note, llmOk: llm.ok, sections });
+    const data: ReportData = { date, createdAt, trigger: trigger === 'manual' ? 'manual' : 'schedule', llmNote: llm.note, llmOk: llm.ok, sections };
+    const html = renderReport(data);
     const itemCount = sections.reduce((n, s) => n + s.items.length, 0);
     const fileName = `report-${date}-${createdAt.slice(11, 19).replace(/:/g, '')}.html`;
     writeFileSync(join(config.reportsDir, fileName), html, 'utf8');
     const reportId = Number(run(
-      `INSERT INTO reports (report_date, created_at, trigger, llm_used, item_count, file_name, html) VALUES (?,?,?,?,?,?,?)`,
-      date, createdAt, trigger, llm.ok ? 1 : 0, itemCount, fileName, html).lastInsertRowid);
+      `INSERT INTO reports (report_date, created_at, trigger, llm_used, item_count, file_name, html, email_html, email_subject) VALUES (?,?,?,?,?,?,?,?,?)`,
+      date, createdAt, trigger, llm.ok ? 1 : 0, itemCount, fileName, html, renderEmail(data), mailSubject(data)).lastInsertRowid);
+    // 자동 리포트는 메일로 보낸다(수동 실행은 MAIL_ON_MANUAL=true일 때만). 발송 실패가 리포트 생성을 막지 않는다.
+    // 등록된 고객이 없으면 보낼 내용이 없으므로 보내지 않는다.
+    if (customers.length && (trigger !== 'manual' || config.mailOnManual)) await sendReport(reportId);
     run(`UPDATE runs SET finished_at=?, status='ok', detail=? WHERE id=?`, nowIso(), `고객 ${customers.length}곳, 신규 ${itemCount}건(${sections.reduce((n, s) => n + s.groups.length, 0)}묶음)`, runId);
     return { reportId };
   } catch (e: any) {

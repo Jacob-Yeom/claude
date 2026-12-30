@@ -160,3 +160,46 @@ test('후속 보도: 이전 보도와 같은 사건이면 prior가 붙고, 새 �
   assert.deepEqual([g[0].prior?.rep.id, g[0].prior?.count, g[0].members.length], [1, 2, 2]);
   assert.equal(g[1].prior, undefined);
 });
+
+test('메일 발송: 자동 리포트는 요약 본문 + 첨부로 발송되고, 실패해도 리포트는 남는다', async () => {
+  const { SMTPServer } = await import('smtp-server');
+  const { simpleParser } = await import('mailparser');
+  const received: any[] = [];
+  const smtp = new SMTPServer({
+    authOptional: true, disabledCommands: ['STARTTLS'],
+    onData(stream, _s, cb) { simpleParser(stream).then((m) => { received.push(m); cb(); }); },
+  });
+  await new Promise<void>((r) => smtp.listen(0, '127.0.0.1', r));
+  const { config } = await import('../src/config.js');
+  const { run, get } = await import('../src/db.js');
+  const { runDaily } = await import('../src/pipeline.js');
+  const { sendReport } = await import('../src/mail.js');
+  Object.assign(config, { smtpHost: '127.0.0.1', smtpPort: (smtp.server.address() as any).port, smtpSecure: false, mailFrom: 'agent@test.example', mailTo: ['a@test.example', 'b@test.example'] });
+  ollamaUp = true;
+  run('DELETE FROM items'); run('DELETE FROM people');
+
+  const manual = await runDaily('manual');       // 수동 실행은 기본적으로 보내지 않는다
+  assert.equal(received.length, 0);
+  assert.equal(get<any>('SELECT mail_status FROM reports WHERE id=?', manual!.reportId).mail_status, '');
+
+  run('DELETE FROM items'); run('DELETE FROM people');
+  const auto = await runDaily('schedule');
+  assert.equal(received.length, 1);
+  const m = received[0];
+  assert.match(m.subject, /^\[고객 동정\] \d{4}-\d{2}-\d{2} 일일 리포트 — 새 사건 \d+건, 후속 \d+건$/);
+  assert.deepEqual(m.to.value.map((v: any) => v.address), ['a@test.example', 'b@test.example']);
+  assert.match(m.html, /가나테크/);
+  assert.match(m.html, /300억 규모 수주/);
+  assert.doesNotMatch(m.html, /var\(--|<style/);            // 메일 본문은 인라인 스타일만
+  assert.equal(m.attachments.length, 1);
+  assert.match(m.attachments[0].filename, /^report-[\x21-\x7e]+\.html$/);
+  assert.match(m.attachments[0].content.toString('utf8'), /고객 동정 일일 리포트/);
+  assert.match(get<any>('SELECT mail_status FROM reports WHERE id=?', auto!.reportId).mail_status, /^발송 완료 .*\(2명\)$/);
+
+  // 메일 서버가 죽어 있어도 리포트는 생성되고, 실패 사유가 기록된다.
+  await new Promise<void>((r) => smtp.close(() => r()));
+  run('DELETE FROM items'); run('DELETE FROM people');
+  const failed = await runDaily('schedule');
+  assert.match(get<any>('SELECT mail_status FROM reports WHERE id=?', failed!.reportId).mail_status, /^발송 실패/);
+  assert.equal((await sendReport(failed!.reportId)).ok, false);
+});

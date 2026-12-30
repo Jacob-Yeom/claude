@@ -21,6 +21,7 @@ document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
 
 // ── 상태·실행 ──
 let wasRunning = false;
+let mailOk = false;
 async function loadStatus() {
   try {
     const s = await api('/api/status');
@@ -29,8 +30,10 @@ async function loadStatus() {
     $('#status').innerHTML =
       `<span><i class="dot ${s.llm.ok ? 'ok' : 'warn'}"></i>AI 요약: ${esc(s.llm.ok ? s.llm.note : s.llm.note + ' (요약 없이 목록만)')}</span>` +
       `<span><i class="dot ${s.naver ? 'ok' : 'warn'}"></i>블로그·카페: ${s.naver ? '수집' : '네이버 키 미설정'}</span>` +
+      `<span><i class="dot ${s.mail.ok ? 'ok' : 'warn'}"></i>메일: ${s.mail.ok ? `${s.mail.to}명에게 발송` : '미설정'}</span>` +
       `<span><i class="dot ok"></i>자동 리포트: ${esc(when)}</span>` +
       (s.lastRun ? `<span>최근 실행: ${esc(kst(s.lastRun.started_at))} ${s.lastRun.status === 'error' ? '<b style="color:var(--warn)">실패</b>' : s.lastRun.status === 'ok' ? '완료' : '진행 중'}</span>` : '');
+    if (mailOk !== s.mail.ok) { mailOk = s.mail.ok; loadReports(); }
     $('#runBtn').disabled = s.running;
     $('#runBtn').textContent = s.running ? '수집 중…' : '지금 수집·리포트';
     if (wasRunning && !s.running) { loadReports(true); if (!$('#tab-customers').hidden) loadCustomers(); if (!$('#tab-people').hidden) loadPeople(); }
@@ -51,8 +54,14 @@ async function loadReports(pickLatest) {
   const TR = { schedule: '자동', manual: '수동', catchup: '자동(보충)' };
   $('#reportList').innerHTML = list.map((r) =>
     `<div data-id="${r.id}" class="${r.id === currentReport ? 'on' : ''}">${esc(r.report_date)} <span class="tag">${TR[r.trigger] || ''}</span>
-     <small>${esc(kst(r.created_at).slice(11))} 생성 · 신규 ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small></div>`).join('');
-  $('#reportList').querySelectorAll('div').forEach((d) => d.onclick = () => { currentReport = Number(d.dataset.id); loadReports(); });
+     <small>${esc(kst(r.created_at).slice(11))} 생성 · 신규 ${r.item_count}건${r.llm_used ? '' : ' · 요약 없음'}</small>
+     <small>메일: ${esc(r.mail_status || '미발송')} ${mailOk ? `<button class="small" data-send="${r.id}">${r.mail_status.startsWith('발송 완료') ? '다시 보내기' : '보내기'}</button>` : ''}</small></div>`).join('');
+  $('#reportList').querySelectorAll('[data-send]').forEach((b) => b.onclick = async (e) => {
+    e.stopPropagation(); b.disabled = true; b.textContent = '보내는 중…';
+    try { await api(`/api/reports/${b.dataset.send}/send`, 'POST'); } catch (err) { alert(err.message); }
+    loadReports();
+  });
+  $('#reportList').querySelectorAll('div[data-id]').forEach((d) => d.onclick = () => { currentReport = Number(d.dataset.id); loadReports(); });
   $('#reportFrame').hidden = !currentReport;
   $('#reportEmpty').textContent = currentReport ? '' : '아직 리포트가 없습니다. [고객] 탭에서 고객을 등록한 뒤 [지금 수집·리포트]를 누르세요.';
   const src = currentReport ? `/api/reports/${currentReport}/html` : 'about:blank';

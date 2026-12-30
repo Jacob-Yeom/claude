@@ -87,6 +87,10 @@ CREATE TABLE IF NOT EXISTS runs (
 if (!(db.prepare(`PRAGMA table_info(items)`).all() as { name: string }[]).some((c) => c.name === 'group_id'))
   db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
 
+for (const col of ['email_html', 'email_subject', 'mail_status'])
+  if (!(db.prepare(`PRAGMA table_info(reports)`).all() as { name: string }[]).some((c) => c.name === col))
+    db.exec(`ALTER TABLE reports ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+
 export interface Customer {
   id: number; name: string; type: string; homepage_url: string; news_url: string;
   aliases: string; memo: string; active: number; created_at: string;
