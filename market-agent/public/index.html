@@ -11,7 +11,7 @@
   <div class="brand">시장분석 Agent <span>고객 동정 모니터링</span></div>
   <nav>
     <button data-tab="reports" class="on">리포트</button>
-    <button data-tab="customers">고객</button>
+    <button data-tab="customers">관심 대상</button>
     <button data-tab="people">인물</button>
   </nav>
   <div class="status" id="status"></div>
@@ -28,7 +28,7 @@
   </section>
 
   <section id="tab-customers" hidden>
-    <div class="toolbar"><h2>타깃 고객</h2><button class="primary" id="addCustomer">+ 고객 등록</button></div>
+    <div class="toolbar"><h2>관심 대상 (고객·경쟁사·협력사)</h2><select id="relFilter"></select><button class="primary" id="addCustomer">+ 대상 등록</button></div>
     <table id="customerTable"></table>
     <div id="activity" class="card" hidden></div>
   </section>

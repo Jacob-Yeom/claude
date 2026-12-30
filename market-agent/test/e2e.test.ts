@@ -10,6 +10,7 @@ let server: Server;
 let base = '';
 let ollamaUp = true;
 let extraNews = '';
+const lastPrompts: string[] = [];
 let homepageLinks = ['<a href="/notice/1">2026년 상반기 신입사원 공개채용 안내</a>'];
 const now = new Date().toUTCString();
 const old = new Date(Date.now() - 30 * 86400_000).toUTCString();
@@ -46,6 +47,7 @@ before(async () => {
       return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b' }] }));
     }
     if (u.pathname === '/api/chat') {
+      let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => lastPrompts.push(JSON.parse(body).messages[1].content));
       return res.end(JSON.stringify({ message: { content: JSON.stringify({
         highlights: [{ text: '국방 AI 사업 300억 규모 수주', refs: [1] }, { text: '근거 없는 지어낸 문장', refs: [99] }],
         implication: { text: '대표 교체 직후로 신규 제안 적기', refs: [1] },
@@ -102,7 +104,8 @@ test('수집 → 요약 → 인물 후보 → 리포트', async () => {
   assert.deepEqual(wb.worksheets.map((w) => w.name), ['요약', '주요 동정', '수집 자료', '인물 동정']);
   const data = wb.getWorksheet('수집 자료')!;
   assert.equal(data.rowCount, 1 + 5);
-  const rows = data.getRows(2, 5)!.map((r) => ({ no: r.getCell(2).value, kind: r.getCell(3).value, title: r.getCell(6).value as any }));
+  const rows = data.getRows(2, 5)!.map((r) => ({ rel: r.getCell(2).value, no: r.getCell(3).value, kind: r.getCell(4).value, title: r.getCell(7).value as any }));
+  assert.ok(rows.every((r) => r.rel === '고객'));
   const order = rows.filter((r) => String(r.title.text).includes('300억'));
   assert.deepEqual(order.map((r) => r.kind), ['대표', '유사']);
   assert.equal(order[0].no, order[1].no);
@@ -290,4 +293,21 @@ test('주간 리포트: 직전 7일을 사건 단위로 집계하고 전주와 �
   assert.match(rep.xlsx_file, /^weekly-.*\.xlsx$/);
   assert.equal(weeklyDue(now), false);                              // 같은 날 두 번 만들지 않는다
   assert.equal(all<any>(`SELECT 1 FROM reports WHERE kind='daily'`).length, 0);
+});
+
+test('분류: 리포트는 고객 → 경쟁사 순으로 배치되고, AI에는 분류별 관점이 전달된다', async () => {
+  const { run, get } = await import('../src/db.js');
+  const { runDaily } = await import('../src/pipeline.js');
+  const { RELATION_VIEW } = await import('../src/analyze.js');
+  ollamaUp = true;
+  run('DELETE FROM items'); run('DELETE FROM people'); run('DELETE FROM reports');
+  run(`INSERT INTO customers (name, relation, created_at) VALUES ('가가경쟁', '경쟁사', 'x')`);   // 이름순으로는 가나테크보다 앞
+  assert.equal(get<any>(`SELECT relation FROM customers WHERE name='가나테크'`).relation, '고객');  // 기존 대상의 기본값
+  const r = await runDaily('manual');
+  const html = get<any>('SELECT html FROM reports WHERE id=?', r!.reportId).html as string;
+  assert.ok(html.indexOf('<h2>가나테크') > 0 && html.indexOf('<h2>가나테크') < html.indexOf('<h2>가가경쟁'));
+  assert.match(html, /<h2>가가경쟁 <span class="tag rel rival">경쟁사<\/span>/);
+  assert.ok(lastPrompts.some((p) => p.includes('분류: 경쟁사') && p.includes(RELATION_VIEW['경쟁사'])));
+  assert.ok(lastPrompts.some((p) => p.includes('분류: 고객') && p.includes(RELATION_VIEW['고객'])));
+  run(`DELETE FROM customers WHERE name='가가경쟁'`);
 });

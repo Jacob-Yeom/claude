@@ -1,9 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, kstDate, kstDateTime } from './config.js';
-import { all, get, run, nowIso, type Customer, type Item } from './db.js';
+import { all, get, run, nowIso, relationOrder, type Customer, type Item } from './db.js';
 import { chatJson, llmStatus } from './llm.js';
-import { CSS } from './report.js';
+import { RELATION_VIEW } from './analyze.js';
+import { CSS, relTag } from './report.js';
 import { sendReport } from './mail.js';
 import { makePdf } from './pdf.js';
 import { makeXlsx } from './xlsx.js';
@@ -84,7 +85,8 @@ export async function buildWeekly(trigger: string, now = new Date()): Promise<We
     let highlights: WeeklySection['highlights'] = [];
     let implication: WeeklySection['implication'] = null;
     if (llm.ok && top.length) {
-      const out = await chatJson(WEEKLY_SYSTEM, `고객: ${customer.name} (${customer.type})
+      const out = await chatJson(WEEKLY_SYSTEM, `대상: ${customer.name} (${customer.type}, 분류: ${customer.relation})
+분류 설명: ${RELATION_VIEW[customer.relation] ?? RELATION_VIEW['기타']}
 ${customer.memo ? '관심사항: ' + customer.memo + '\n' : ''}기간: ${days[0]} ~ ${days[6]}
 
 [자료] (보도 건수가 많은 순)
@@ -92,7 +94,7 @@ ${top.map((t, i) => `[${i + 1}] (보도 ${t.count}건, ${t.days}일간${t.ongoin
 
 출력 형식:
 {"highlights":[{"text":"이번 주 핵심 동정 한 문장","refs":[1]}],
- "implication":{"text":"영업·사업개발 관점의 시사점 한두 문장(근거가 부족하면 빈 문자열)","refs":[1]}}
+ "implication":{"text":"분류 설명의 관점에 맞춘 시사점 한두 문장(근거가 부족하면 빈 문자열)","refs":[1]}}
 highlights는 중요도 순으로 최대 5개.`);
       const clean = (h: any) => {
         const text = String(h?.text ?? '').trim();
@@ -116,7 +118,8 @@ highlights는 중요도 순으로 최대 5개.`);
          WHERE e.customer_id=? AND e.created_at >= ? AND e.created_at < ? ORDER BY e.id`, customer.id, s, e),
     });
   }
-  sections.sort((a, b) => b.itemCount - a.itemCount);
+  // 분류(고객 → 잠재고객 → 경쟁사 → 협력사 → 기타) 순, 같은 분류 안에서는 자료가 많은 순
+  sections.sort((a, b) => relationOrder(a.customer.relation) - relationOrder(b.customer.relation) || b.itemCount - a.itemCount);
   return {
     kind: 'weekly', date: kstDate(now), from: days[0], to: days[6], createdAt: nowIso(), trigger, llmOk: llm.ok, llmNote: llm.note,
     dailyReports: get<{ n: number }>(`SELECT COUNT(DISTINCT report_date) n FROM reports WHERE kind='daily' AND report_date >= ? AND report_date <= ?`, days[0], days[6])!.n,
@@ -151,7 +154,7 @@ export function renderWeekly(d: WeeklyData): string {
   const section = (s: WeeklySection, idx: number) => {
     const max = Math.max(1, ...s.daily.map((x) => x.n));
     return `<div class="card" id="w${idx}">
-<h2>${esc(s.customer.name)} <span class="tag">${esc(s.customer.type)}</span></h2>
+<h2>${esc(s.customer.name)} ${relTag(s.customer.relation)}<span class="tag">${esc(s.customer.type)}</span></h2>
 <div class="meta">자료 ${s.itemCount}건 (전주 대비 <span class="${cls(s.itemCount, s.prevItemCount)}">${delta(s.itemCount, s.prevItemCount)}</span>) · 사건 ${s.storyCount}건 (전주 대비 <span class="${cls(s.storyCount, s.prevStoryCount)}">${delta(s.storyCount, s.prevStoryCount)}</span>)</div>
 <div class="spark">${s.daily.map((x) => `<div style="height:${(x.n / max) * 100}%" title="${x.d}: ${x.n}건"></div>`).join('')}</div>
 <div class="sparkx">${s.daily.map((x) => `<span>${x.d.slice(5)}<br>${x.n}</span>`).join('')}</div>
@@ -174,10 +177,10 @@ ${s.events.length ? `<h3>인물 동정 (${s.events.length}건)</h3><ul>${s.event
 <title>고객 동정 주간 리포트 ${esc(d.from)} ~ ${esc(d.to)}</title><style>${CSS}${WEEKLY_CSS}</style></head><body><div class="wrap">
 <h1>고객 동정 주간 리포트</h1>
 <div class="meta">${esc(d.from)} ~ ${esc(d.to)} (7일) · 생성 ${esc(kstDateTime(d.createdAt))} · ${d.trigger === 'manual' ? '수동' : '자동'} 실행 · AI 요약: ${d.llmOk ? esc(d.llmNote) : `<span class="warn">미사용 (${esc(d.llmNote)})</span>`}</div>
-<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상 고객</div><div><b>${total}</b>자료 (전주 ${delta(total, prevTotal)})</div><div><b>${storyTotal}</b>사건</div><div><b>${evTotal}</b>인물 동정</div></div>
+<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상</div><div><b>${total}</b>자료 (전주 ${delta(total, prevTotal)})</div><div><b>${storyTotal}</b>사건</div><div><b>${evTotal}</b>인물 동정</div></div>
 ${d.dailyReports < 7 ? `<p class="meta warn">이 기간 중 일일 수집이 실행된 날은 ${d.dailyReports}일입니다. 수집이 빠진 날의 자료는 일부 누락됐을 수 있고, 전주 대비 증감도 그만큼 부정확합니다.</p>` : ''}
-${d.sections.length ? `<h3>고객별 활동량</h3><table class="rank"><tr><th>#</th><th>고객</th><th>자료</th><th>전주 대비</th><th>사건</th><th>인물 동정</th></tr>
-${d.sections.map((s, i) => `<tr><td>${i + 1}</td><td>${s.itemCount || s.events.length ? `<a href="#w${i}">${esc(s.customer.name)}</a>` : esc(s.customer.name)}</td><td>${s.itemCount}</td><td class="${cls(s.itemCount, s.prevItemCount)}">${delta(s.itemCount, s.prevItemCount)}</td><td>${s.storyCount}</td><td>${s.events.length}</td></tr>`).join('')}</table>`
+${d.sections.length ? `<h3>대상별 활동량 (분류 순)</h3><table class="rank"><tr><th>분류</th><th>대상</th><th>자료</th><th>전주 대비</th><th>사건</th><th>인물 동정</th></tr>
+${d.sections.map((s, i) => `<tr><td>${relTag(s.customer.relation)}</td><td>${s.itemCount || s.events.length ? `<a href="#w${i}">${esc(s.customer.name)}</a>` : esc(s.customer.name)}</td><td>${s.itemCount}</td><td class="${cls(s.itemCount, s.prevItemCount)}">${delta(s.itemCount, s.prevItemCount)}</td><td>${s.storyCount}</td><td>${s.events.length}</td></tr>`).join('')}</table>`
       : '<p class="dim">등록된 고객이 없습니다.</p>'}
 <p class="meta">'자료'는 수집된 기사·글의 건수, '사건'은 같은 사건을 다룬 자료를 묶은 수입니다. 요약·시사점·인물 후보는 AI가 만든 초안이며 [번호]의 원문으로 확인해야 합니다.</p></div>
 ${d.sections.map((s, i) => (active.includes(s) ? section(s, i) : '')).join('')}
@@ -193,12 +196,12 @@ export function renderWeeklyEmail(d: WeeklyData): string {
 <div style="max-width:720px;margin:0 auto;padding:20px 14px;font-family:'Malgun Gothic','맑은 고딕',sans-serif;font-size:14px;line-height:1.6;color:${C.text}">
 <div style="font-size:20px;font-weight:bold">고객 동정 주간 리포트</div>
 <div style="color:${C.muted};font-size:12px">${esc(d.from)} ~ ${esc(d.to)} · AI 요약: ${d.llmOk ? esc(d.llmNote) : `미사용 (${esc(d.llmNote)})`}${d.dailyReports < 7 ? ` · 일일 수집 ${d.dailyReports}/7일` : ''}</div>
-${h3('고객별 활동량')}
+${h3('대상별 활동량')}
 <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px;background:#ffffff">
-<tr style="color:${C.muted};font-size:12px"><td style="padding:5px 8px">고객</td><td style="padding:5px 8px" align="right">자료</td><td style="padding:5px 8px" align="right">전주 대비</td><td style="padding:5px 8px" align="right">사건</td><td style="padding:5px 8px" align="right">인물 동정</td></tr>
-${d.sections.map((s) => `<tr><td style="${td}">${esc(s.customer.name)}</td><td style="${td}" align="right">${s.itemCount}</td><td style="${td}" align="right">${delta(s.itemCount, s.prevItemCount)}</td><td style="${td}" align="right">${s.storyCount}</td><td style="${td}" align="right">${s.events.length}</td></tr>`).join('')}</table>
+<tr style="color:${C.muted};font-size:12px"><td style="padding:5px 8px">분류</td><td style="padding:5px 8px">대상</td><td style="padding:5px 8px" align="right">자료</td><td style="padding:5px 8px" align="right">전주 대비</td><td style="padding:5px 8px" align="right">사건</td><td style="padding:5px 8px" align="right">인물 동정</td></tr>
+${d.sections.map((s) => `<tr><td style="${td};color:${C.muted}">${esc(s.customer.relation)}</td><td style="${td}">${esc(s.customer.name)}</td><td style="${td}" align="right">${s.itemCount}</td><td style="${td}" align="right">${delta(s.itemCount, s.prevItemCount)}</td><td style="${td}" align="right">${s.storyCount}</td><td style="${td}" align="right">${s.events.length}</td></tr>`).join('')}</table>
 ${d.sections.filter((s) => s.itemCount || s.events.length).map((s) => `<div style="border:1px solid ${C.line};border-radius:6px;padding:14px 16px;margin-top:14px;background:#ffffff">
-<div style="font-size:16px;font-weight:bold">${esc(s.customer.name)}</div>
+<div style="font-size:16px;font-weight:bold">${esc(s.customer.name)} <span style="font-size:12px;font-weight:normal;color:${C.muted}">${esc(s.customer.relation)}</span></div>
 ${s.highlights.length ? h3('주간 핵심 동정') + `<ul style="margin:0;padding-left:18px">${s.highlights.map((h) => `<li style="margin:3px 0">${esc(h.text)} <span style="color:${C.muted};font-size:12px">[${h.refs.join('][')}]</span></li>`).join('')}</ul>` : ''}
 ${s.implication ? h3('시사점 (AI 초안 — 담당자 확인 필요)') + `<div>${esc(s.implication.text)}</div>` : ''}
 ${s.stories.length ? h3('주요 사건 (보도 건수 순)') + `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px">${s.stories.slice(0, 5).map((t, i) =>

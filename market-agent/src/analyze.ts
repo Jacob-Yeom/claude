@@ -22,6 +22,16 @@ const NOT_NAMES = new Set([...PEOPLE_WORDS, '조직', '개편', '발탁', '교�
 const NAME_TITLE = new RegExp(`([가-힣]{2,4})\\s?(${T})(?![가-힣])`, 'g');
 const TITLE_NAME = new RegExp(`(${T})(?:에|로|으로)?\\s([가-힣]{2,4})(?:\\s?(?:씨|전|현)|[\\s,.·"'’”)\\]]|$)`, 'g');
 
+
+/** 분류별로 AI가 시사점을 쓸 때의 관점 */
+export const RELATION_VIEW: Record<string, string> = {
+  '고객': '기존 고객이다. 추가 수주·관계 유지 관점에서 본다.',
+  '잠재고객': '아직 거래가 없는 잠재 고객이다. 신규 제안 기회 관점에서 본다.',
+  '경쟁사': '경쟁사다. 영업 기회가 아니라 경쟁 동향(수주·신제품·제휴·인력)과 우리의 대응 관점에서 본다.',
+  '협력사': '협력사다. 공동 사업 기회와 협력 관계에 미칠 영향 관점에서 본다.',
+  '기타': '참고 대상이다. 시장 동향 파악 관점에서 본다.',
+};
+
 const names = (c: Customer) => [c.name, ...c.aliases.split(',').map((x) => x.trim()).filter(Boolean)];
 
 const SYSTEM = `당신은 B2B 영업·사업개발 담당자를 돕는 시장분석 보조원이다.
@@ -41,14 +51,15 @@ export async function analyzeCustomer(customer: Customer, groups: Group[], useLl
   if (useLlm && top.length) {
     const docs = top.map((it, i) =>
       `[${i + 1}] (${it.source}${it.publisher ? '/' + it.publisher : ''}${topGroups[i].members.length > 1 ? `, 유사 보도 ${topGroups[i].members.length}건` : ''}${topGroups[i].prior ? `, 후속 보도(최초 보도 ${kstDateTime(topGroups[i].prior!.rep.published_at ?? topGroups[i].prior!.rep.collected_at).slice(5, 10)})` : ''}) ${it.title}${it.snippet ? ' — ' + it.snippet.slice(0, 200) : ''}`).join('\n');
-    const user = `고객: ${customer.name} (${customer.type})${customer.aliases ? ' / 별칭: ' + customer.aliases : ''}
+    const user = `대상: ${customer.name} (${customer.type}, 분류: ${customer.relation})${customer.aliases ? ' / 별칭: ' + customer.aliases : ''}
+분류 설명: ${RELATION_VIEW[customer.relation] ?? RELATION_VIEW['기타']}
 ${customer.memo ? '관심사항: ' + customer.memo + '\n' : ''}
 [자료]
 ${docs}
 
 출력 형식:
 {"highlights":[{"text":"주요 동정 한 문장","refs":[1]}],
- "implication":{"text":"영업·사업개발 관점의 시사점 한두 문장(근거가 부족하면 빈 문자열)","refs":[1]},
+ "implication":{"text":"분류 설명의 관점에 맞춘 시사점 한두 문장(근거가 부족하면 빈 문자열)","refs":[1]},
  "people":[{"name":"홍길동","title":"직함","event":"선임/승진/발언 등 한 줄","ref":1}],
  "irrelevant":[2]}
 highlights는 중요도 순으로 최대 5개.`;

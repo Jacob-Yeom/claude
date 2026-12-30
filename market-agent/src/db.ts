@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 `);
 
+// 대상 분류(고객·경쟁사 등). 기존에 등록된 대상은 '고객'으로 둔다.
+export const RELATIONS = ['고객', '잠재고객', '경쟁사', '협력사', '기타'] as const;
+if (!(db.prepare(`PRAGMA table_info(customers)`).all() as { name: string }[]).some((c) => c.name === 'relation'))
+  db.exec(`ALTER TABLE customers ADD COLUMN relation TEXT NOT NULL DEFAULT '고객'`);
+export const relationOrder = (r: string) => { const i = (RELATIONS as readonly string[]).indexOf(r); return i < 0 ? RELATIONS.length : i; };
+
 // 기존 DB에 새 컬럼 추가(유사 기사 묶음의 대표 자료 id)
 if (!(db.prepare(`PRAGMA table_info(items)`).all() as { name: string }[]).some((c) => c.name === 'group_id'))
   db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
@@ -94,7 +100,7 @@ for (const col of ['email_html', 'email_subject', 'mail_status', 'pdf_file', 'xl
     db.exec(`ALTER TABLE reports ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
 
 export interface Customer {
-  id: number; name: string; type: string; homepage_url: string; news_url: string;
+  id: number; name: string; type: string; relation: string; homepage_url: string; news_url: string;
   aliases: string; memo: string; active: number; created_at: string;
 }
 export interface Item {

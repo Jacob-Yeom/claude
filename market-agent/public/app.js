@@ -97,8 +97,11 @@ function openForm(title, fields, values, onSave, onDelete) {
 }
 
 // ── 고객 ──
+const RELATIONS = ['고객', '잠재고객', '경쟁사', '협력사', '기타'];
+const relTag = (r) => `<span class="tag rel${r === '경쟁사' ? ' rival' : ''}">${esc(r)}</span>`;
 const CUSTOMER_FIELDS = [
-  { key: 'name', label: '고객명 (검색어로 사용)', ph: '예: 한국항공우주산업' },
+  { key: 'name', label: '이름 (검색어로 사용)', ph: '예: 한국항공우주산업' },
+  { key: 'relation', label: '분류', options: RELATIONS.map((r) => [r, r]) },
   { key: 'type', label: '구분', options: [['회사', '회사'], ['기관', '기관']] },
   { key: 'aliases', label: '별칭·약칭 (쉼표로 구분)', ph: '예: KAI, 카이' },
   { key: 'homepage_url', label: '홈페이지 주소', ph: 'https://' },
@@ -108,23 +111,30 @@ const CUSTOMER_FIELDS = [
 ];
 async function loadCustomers() {
   customers = await api('/api/customers');
-  $('#customerTable').innerHTML = `<tr><th>고객</th><th>구분</th><th>홈페이지</th><th>누적 자료</th><th>인물</th><th>최근 수집</th><th></th></tr>` +
-    (customers.length ? customers.map((c) => `<tr>
+  customers.sort((a, b) => RELATIONS.indexOf(a.relation) - RELATIONS.indexOf(b.relation) || a.name.localeCompare(b.name, 'ko'));
+  const rf = $('#relFilter'), cur = rf.value;
+  rf.innerHTML = `<option value="">전체 분류 (${customers.length})</option>` + RELATIONS.filter((r) => customers.some((c) => c.relation === r))
+    .map((r) => `<option value="${r}">${r} (${customers.filter((c) => c.relation === r).length})</option>`).join('');
+  rf.value = [...rf.options].some((o) => o.value === cur) ? cur : '';
+  const shown = customers.filter((c) => !rf.value || c.relation === rf.value);
+  $('#customerTable').innerHTML = `<tr><th>대상</th><th>분류</th><th>구분</th><th>홈페이지</th><th>누적 자료</th><th>인물</th><th>최근 수집</th><th></th></tr>` +
+    (shown.length ? shown.map((c) => `<tr>
       <td><b>${esc(c.name)}</b>${c.aliases ? ` <span class="dim">(${esc(c.aliases)})</span>` : ''}${c.active ? '' : ' <span class="tag cand">중지</span>'}</td>
-      <td>${esc(c.type)}</td>
+      <td>${relTag(c.relation)}</td><td>${esc(c.type)}</td>
       <td>${c.homepage_url ? `<a href="${esc(safeUrl(c.homepage_url))}" target="_blank" rel="noopener noreferrer">열기</a>` : '<span class="dim">-</span>'}</td>
       <td>${c.item_count}</td><td>${c.people_count}</td><td>${esc(kst(c.last_collected)) || '<span class="dim">-</span>'}</td>
       <td class="act"><button class="small" data-act="${c.id}">동정 보기</button> <button class="small" data-edit="${c.id}">수정</button></td></tr>`).join('')
-      : `<tr><td colspan="7" class="dim">등록된 고객이 없습니다. [+ 고객 등록]으로 추가하세요.</td></tr>`);
+      : `<tr><td colspan="8" class="dim">등록된 대상이 없습니다. [+ 대상 등록]으로 추가하세요.</td></tr>`);
   $('#customerTable').querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => editCustomer(customers.find((c) => c.id == b.dataset.edit)));
   $('#customerTable').querySelectorAll('[data-act]').forEach((b) => b.onclick = () => showActivity(customers.find((c) => c.id == b.dataset.act)));
 }
 function editCustomer(c) {
-  openForm(c ? '고객 수정' : '고객 등록', CUSTOMER_FIELDS, c ? { ...c, active: String(c.active) } : { type: '회사', active: '1' },
+  openForm(c ? '대상 수정' : '대상 등록', CUSTOMER_FIELDS, c ? { ...c, active: String(c.active) } : { type: '회사', relation: $('#relFilter').value || '고객', active: '1' },
     async (v) => { v.active = v.active === '1'; await api(c ? `/api/customers/${c.id}` : '/api/customers', c ? 'PUT' : 'POST', v); loadCustomers(); },
     c ? async () => { await api(`/api/customers/${c.id}`, 'DELETE'); $('#activity').hidden = true; loadCustomers(); } : null);
 }
 $('#addCustomer').onclick = () => editCustomer(null);
+$('#relFilter').onchange = loadCustomers;
 
 async function showActivity(c) {
   const a = await api(`/api/customers/${c.id}/activity`);
@@ -157,12 +167,12 @@ async function showActivity(c) {
 async function loadPeople() {
   if (!customers.length) customers = await api('/api/customers');
   const sel = $('#peopleFilter'), cur = sel.value;
-  sel.innerHTML = `<option value="">전체 고객</option>` + customers.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  sel.innerHTML = `<option value="">전체 대상</option>` + customers.map((c) => `<option value="${c.id}">[${esc(c.relation)}] ${esc(c.name)}</option>`).join('');
   sel.value = cur;
   const people = await api('/api/people' + (sel.value ? `?customer_id=${sel.value}` : ''));
-  $('#peopleTable').innerHTML = `<tr><th>고객</th><th>이름</th><th>직함</th><th>부서</th><th>상태</th><th>최근 동정</th><th></th></tr>` +
+  $('#peopleTable').innerHTML = `<tr><th>소속</th><th>이름</th><th>직함</th><th>부서</th><th>상태</th><th>최근 동정</th><th></th></tr>` +
     (people.length ? people.map((p) => `<tr>
-      <td>${esc(p.customer_name)}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.title)}</td><td>${esc(p.dept)}</td>
+      <td>${esc(p.customer_name)} ${relTag(p.customer_relation)}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.title)}</td><td>${esc(p.dept)}</td>
       <td><span class="tag ${p.status === 'confirmed' ? 'ok' : 'cand'}">${p.status === 'confirmed' ? '확정' : '후보'}</span></td>
       <td>${p.last_event ? `${esc(p.last_event.slice(0, 90))} <span class="dim">${esc(kst(p.last_event_at).slice(0, 10))}</span>` : '<span class="dim">-</span>'}</td>
       <td class="act">${p.status === 'confirmed' ? '' : `<button class="small" data-ok="${p.id}">확정</button> `}<button class="small" data-ev="${p.id}">이력</button> <button class="small" data-edit="${p.id}">수정</button></td></tr>`).join('')
@@ -176,7 +186,7 @@ $('#peopleFilter').onchange = loadPeople;
 function editPerson(p) {
   if (!p && !customers.length) return alert('먼저 고객을 등록하세요.');
   const fields = [
-    ...(p ? [] : [{ key: 'customer_id', label: '소속 고객', options: customers.map((c) => [c.id, c.name]) }]),
+    ...(p ? [] : [{ key: 'customer_id', label: '소속', options: customers.map((c) => [c.id, `[${c.relation}] ${c.name}`]) }]),
     { key: 'name', label: '이름' }, { key: 'title', label: '직함', ph: '예: 대표이사' }, { key: 'dept', label: '부서' },
     { key: 'status', label: '상태', options: [['confirmed', '확정'], ['candidate', '후보(미확인)']] },
     { key: 'note', label: '메모', area: true },

@@ -40,11 +40,11 @@ export async function buildWorkbook(d: ReportData): Promise<Buffer> {
 
   // 1) 요약 — 고객별 건수
   const sum = sheet(wb, '요약', [
-    { header: '고객', width: 22 }, { header: '구분', width: 8 }, { header: '신규 자료', width: 11 }, { header: '묶음(사건)', width: 11 },
+    { header: '대상', width: 22 }, { header: '구분', width: 8 }, { header: '분류', width: 10 }, { header: '신규 자료', width: 11 }, { header: '묶음(사건)', width: 11 },
     { header: '새 사건', width: 9 }, { header: '후속 보도', width: 10 }, { header: '인물 동정', width: 10 }, { header: '수집 제한', width: 60, wrap: true },
   ], d.sections.map((s) => {
     const follow = s.groups.filter((g) => g.prior).length;
-    return [s.customer.name, s.customer.type, s.items.length, s.groups.length, s.groups.length - follow, follow, s.events.length,
+    return [s.customer.name, s.customer.type, s.customer.relation, s.items.length, s.groups.length, s.groups.length - follow, follow, s.events.length,
       s.statuses.filter((st) => !st.ok && st.note).map((st) => `${st.label}: ${st.note}`).join(' / ')];
   }));
   sum.addRow([]);
@@ -58,7 +58,7 @@ export async function buildWorkbook(d: ReportData): Promise<Buffer> {
 
   // 2) 주요 동정 — AI 요약(있을 때만 내용이 찬다)
   sheet(wb, '주요 동정', [
-    { header: '고객', width: 22 }, { header: '구분', width: 16 }, { header: '내용', width: 90, wrap: true }, { header: '근거 번호', width: 12 },
+    { header: '대상', width: 22 }, { header: '구분', width: 16 }, { header: '내용', width: 90, wrap: true }, { header: '근거 번호', width: 12 },
   ], d.sections.flatMap((s) => [
     ...s.analysis.highlights.map((h) => [s.customer.name, '주요 동정', h.text, h.refs.join(', ')]),
     ...(s.analysis.implication ? [[s.customer.name, '시사점(AI 초안)', s.analysis.implication.text, s.analysis.implication.refs.join(', ')]] : []),
@@ -66,13 +66,13 @@ export async function buildWorkbook(d: ReportData): Promise<Buffer> {
 
   // 3) 수집 자료 — 자료 1건당 1행. '번호'는 리포트의 묶음 번호와 같다. 제목을 누르면 원문이 열린다.
   sheet(wb, '수집 자료', [
-    { header: '고객', width: 18 }, { header: '번호', width: 7 }, { header: '묶음 내', width: 9 }, { header: '사건', width: 8 }, { header: '출처', width: 12 },
+    { header: '대상', width: 18 }, { header: '분류', width: 9 }, { header: '번호', width: 7 }, { header: '묶음 내', width: 9 }, { header: '사건', width: 8 }, { header: '출처', width: 12 },
     { header: '제목', width: 70, wrap: true }, { header: '발행처', width: 18 }, { header: '발행 일시', width: 17 }, { header: '관련성', width: 9 },
     { header: '최초 보도(후속인 경우)', width: 50, wrap: true },
   ], d.sections.flatMap((s) => s.groups.flatMap((g, i) => {
     const ordered = [g.rep, ...g.members.filter((m) => m.id !== g.rep.id)];
     return ordered.map((m, j) => [
-      s.customer.name, i + 1, j === 0 ? '대표' : '유사', g.prior ? '후속' : '신규', SOURCE_LABEL[m.source] ?? m.source,
+      s.customer.name, s.customer.relation, i + 1, j === 0 ? '대표' : '유사', g.prior ? '후속' : '신규', SOURCE_LABEL[m.source] ?? m.source,
       link(m.title, m.url), m.publisher, when(m.published_at), m.relevant ? '' : '낮음',
       g.prior ? link(`${when(g.prior.rep.published_at ?? g.prior.rep.collected_at).slice(0, 10)} ${g.prior.rep.title}`, g.prior.rep.url) : '',
     ]);
@@ -80,7 +80,7 @@ export async function buildWorkbook(d: ReportData): Promise<Buffer> {
 
   // 4) 인물 동정
   sheet(wb, '인물 동정', [
-    { header: '고객', width: 18 }, { header: '이름', width: 10 }, { header: '직함', width: 14 }, { header: '상태', width: 8 },
+    { header: '대상', width: 18 }, { header: '이름', width: 10 }, { header: '직함', width: 14 }, { header: '상태', width: 8 },
     { header: '유형', width: 22 }, { header: '내용', width: 70, wrap: true }, { header: '근거 번호', width: 10 }, { header: '원문', width: 12 },
   ], d.sections.flatMap((s) => {
     const num = new Map<number, number>();
@@ -98,10 +98,10 @@ export async function buildWeeklyWorkbook(d: WeeklyData): Promise<Buffer> {
   wb.creator = 'Market Agent';
   wb.created = new Date(d.createdAt);
   const sum = sheet(wb, '요약', [
-    { header: '고객', width: 22 }, { header: '구분', width: 8 }, { header: '자료', width: 9 }, { header: '전주 자료', width: 10 }, { header: '증감', width: 8 },
+    { header: '대상', width: 22 }, { header: '구분', width: 8 }, { header: '분류', width: 10 }, { header: '자료', width: 9 }, { header: '전주 자료', width: 10 }, { header: '증감', width: 8 },
     { header: '사건', width: 8 }, { header: '전주 사건', width: 10 }, { header: '인물 동정', width: 10 },
     ...d.sections[0]?.daily.map((x) => ({ header: x.d.slice(5), width: 7 })) ?? [],
-  ], d.sections.map((s) => [s.customer.name, s.customer.type, s.itemCount, s.prevItemCount, s.itemCount - s.prevItemCount,
+  ], d.sections.map((s) => [s.customer.name, s.customer.type, s.customer.relation, s.itemCount, s.prevItemCount, s.itemCount - s.prevItemCount,
     s.storyCount, s.prevStoryCount, s.events.length, ...s.daily.map((x) => x.n)]));
   sum.addRow([]);
   for (const [k, v] of [['대상 기간', `${d.from} ~ ${d.to}`], ['생성 시각', when(d.createdAt)], ['AI 요약', d.llmOk ? d.llmNote : `미사용 (${d.llmNote})`],
@@ -111,17 +111,17 @@ export async function buildWeeklyWorkbook(d: WeeklyData): Promise<Buffer> {
     row.getCell(2).font = { name: FONT, size: 10 };
   }
   sheet(wb, '주요 동정', [
-    { header: '고객', width: 22 }, { header: '구분', width: 16 }, { header: '내용', width: 90, wrap: true }, { header: '근거 번호', width: 12 },
+    { header: '대상', width: 22 }, { header: '구분', width: 16 }, { header: '내용', width: 90, wrap: true }, { header: '근거 번호', width: 12 },
   ], d.sections.flatMap((s) => [
     ...s.highlights.map((h) => [s.customer.name, '주간 핵심 동정', h.text, h.refs.join(', ')]),
     ...(s.implication ? [[s.customer.name, '시사점(AI 초안)', s.implication.text, s.implication.refs.join(', ')]] : []),
   ]));
   sheet(wb, '주요 사건', [
-    { header: '고객', width: 18 }, { header: '번호', width: 7 }, { header: '사건 (대표 기사)', width: 70, wrap: true }, { header: '발행처', width: 18 },
+    { header: '대상', width: 18 }, { header: '분류', width: 9 }, { header: '번호', width: 7 }, { header: '사건 (대표 기사)', width: 70, wrap: true }, { header: '발행처', width: 18 },
     { header: '최초 보도', width: 17 }, { header: '보도 건수', width: 10 }, { header: '매체 수', width: 9 }, { header: '보도 일수', width: 10 }, { header: '지난주부터', width: 11 },
-  ], d.sections.flatMap((s) => s.stories.map((t, i) => [s.customer.name, i + 1, link(t.title, t.url), t.publisher, when(t.first), t.count, t.outlets, t.days, t.ongoing ? '예' : ''])));
+  ], d.sections.flatMap((s) => s.stories.map((t, i) => [s.customer.name, s.customer.relation, i + 1, link(t.title, t.url), t.publisher, when(t.first), t.count, t.outlets, t.days, t.ongoing ? '예' : ''])));
   sheet(wb, '인물 동정', [
-    { header: '고객', width: 18 }, { header: '이름', width: 10 }, { header: '직함', width: 14 }, { header: '상태', width: 8 },
+    { header: '대상', width: 18 }, { header: '이름', width: 10 }, { header: '직함', width: 14 }, { header: '상태', width: 8 },
     { header: '유형', width: 22 }, { header: '내용', width: 70, wrap: true }, { header: '일자', width: 12 }, { header: '원문', width: 12 },
   ], d.sections.flatMap((s) => s.events.map((e) => [s.customer.name, e.name, e.title, e.status === 'confirmed' ? '확정' : '후보',
     e.type, e.summary, when(e.at).slice(0, 10), e.url ? link('원문 열기', e.url) : ''])));

@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { join } from 'node:path';
 import { config, ROOT } from './config.js';
-import { all, get, run, nowIso, type Customer, type Person } from './db.js';
+import { all, get, run, nowIso, RELATIONS, type Customer, type Person } from './db.js';
 import { cleanupStaleRuns, isRunning, runDaily } from './pipeline.js';
 import { startScheduler } from './scheduler.js';
 import { llmStatus } from './llm.js';
@@ -31,6 +31,7 @@ app.get('/api/customers', () => all(`
 function customerBody(b: any) {
   return {
     name: str(b?.name, 100), type: ['회사', '기관'].includes(b?.type) ? b.type : '회사',
+    relation: (RELATIONS as readonly string[]).includes(b?.relation) ? b.relation : '고객',
     homepage_url: url(b?.homepage_url), news_url: url(b?.news_url),
     aliases: str(b?.aliases, 200), memo: str(b?.memo, 500), active: b?.active === false || b?.active === 0 ? 0 : 1,
   };
@@ -39,16 +40,16 @@ app.post('/api/customers', (req, reply) => {
   const c = customerBody(req.body);
   if (!c.name) return bad(reply, '고객명을 입력하세요.');
   if (get('SELECT 1 FROM customers WHERE name=?', c.name)) return bad(reply, '이미 등록된 고객입니다.');
-  const r = run(`INSERT INTO customers (name,type,homepage_url,news_url,aliases,memo,active,created_at) VALUES (?,?,?,?,?,?,?,?)`,
-    c.name, c.type, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, nowIso());
+  const r = run(`INSERT INTO customers (name,type,relation,homepage_url,news_url,aliases,memo,active,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+    c.name, c.type, c.relation, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, nowIso());
   return { id: Number(r.lastInsertRowid) };
 });
 app.put<{ Params: { id: string } }>('/api/customers/:id', (req, reply) => {
   const c = customerBody(req.body);
   if (!c.name) return bad(reply, '고객명을 입력하세요.');
   if (get('SELECT 1 FROM customers WHERE name=? AND id<>?', c.name, req.params.id)) return bad(reply, '같은 이름의 고객이 있습니다.');
-  run(`UPDATE customers SET name=?,type=?,homepage_url=?,news_url=?,aliases=?,memo=?,active=? WHERE id=?`,
-    c.name, c.type, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, req.params.id);
+  run(`UPDATE customers SET name=?,type=?,relation=?,homepage_url=?,news_url=?,aliases=?,memo=?,active=? WHERE id=?`,
+    c.name, c.type, c.relation, c.homepage_url, c.news_url, c.aliases, c.memo, c.active, req.params.id);
   return { ok: true };
 });
 app.delete<{ Params: { id: string } }>('/api/customers/:id', (req) => {
@@ -71,7 +72,7 @@ app.get<{ Querystring: { customer_id?: string } }>('/api/people', (req) => {
   const where = req.query.customer_id ? 'WHERE p.customer_id=?' : '';
   const args = req.query.customer_id ? [req.query.customer_id] : [];
   return all(`
-    SELECT p.*, c.name customer_name,
+    SELECT p.*, c.name customer_name, c.relation customer_relation,
       (SELECT e.event_type || ' — ' || e.summary FROM people_events e WHERE e.person_id=p.id ORDER BY e.id DESC LIMIT 1) last_event,
       (SELECT MAX(e.created_at) FROM people_events e WHERE e.person_id=p.id) last_event_at
     FROM people p JOIN customers c ON c.id=p.customer_id ${where}
@@ -145,6 +146,7 @@ app.post('/api/run-weekly', async (_req, reply) => {
   try { return await runWeekly('manual'); } catch (e: any) { return reply.code(500).send({ error: `주간 리포트 실패: ${e.message}` }); }
 });
 app.get('/api/status', async () => ({
+  relations: RELATIONS,
   weeklyDay: config.weeklyDay,
   running: isRunning(),
   llm: await llmStatus(),

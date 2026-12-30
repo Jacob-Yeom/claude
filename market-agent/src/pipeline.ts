@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, kstDate } from './config.js';
-import { all, get, run, nowIso, type Customer, type Item } from './db.js';
+import { all, get, run, nowIso, relationOrder, type Customer, type Item } from './db.js';
 import { collectCustomer } from './collectors/index.js';
 import { analyzeCustomer } from './analyze.js';
 import { clusterItems, FOLLOWUP_DAYS } from './cluster.js';
@@ -45,7 +45,8 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
       const events = applyFindings(customer, analysis.people, groups.map((g) => g.rep));
       sections.push({ customer, items: newItems, groups, analysis, events, statuses });
     }
-    sections.sort((a, b) => b.groups.length - a.groups.length);
+    // 분류(고객 → 잠재고객 → 경쟁사 → 협력사 → 기타) 순, 같은 분류 안에서는 사건이 많은 순
+    sections.sort((a, b) => relationOrder(a.customer.relation) - relationOrder(b.customer.relation) || b.groups.length - a.groups.length);
     const date = kstDate();
     const createdAt = nowIso();
     const data: ReportData = { date, createdAt, trigger: trigger === 'manual' ? 'manual' : 'schedule', llmNote: llm.note, llmOk: llm.ok, sections };

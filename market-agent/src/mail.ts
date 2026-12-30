@@ -39,7 +39,7 @@ export function renderEmail(d: ReportData): string {
     const rest = s.groups.length - MAX_ROWS;
     const notes = s.statuses.filter((st) => !st.ok && st.note && !st.note.includes('미등록')).map((st) => `${esc(st.label)}: ${esc(st.note)}`);
     return `<div style="border:1px solid ${C.line};border-radius:6px;padding:14px 16px;margin-top:14px;background:#ffffff">
-<div style="font-size:16px;font-weight:bold">${esc(s.customer.name)} <span style="font-size:12px;font-weight:normal;color:${C.muted}">${esc(s.customer.type)} · 신규 자료 ${s.items.length}건 / ${s.groups.length}묶음</span></div>
+<div style="font-size:16px;font-weight:bold">${esc(s.customer.name)} <span style="font-size:12px;font-weight:normal;color:${C.muted}">${esc(s.customer.relation)} · ${esc(s.customer.type)} · 신규 자료 ${s.items.length}건 / ${s.groups.length}묶음</span></div>
 ${hl}${imp}${ev}
 ${s.groups.length ? h3(a.highlights.length ? '수집 자료' : '수집 자료 (AI 요약 미사용 — 제목 목록)') + `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:13px">${rows}</table>` : ''}
 ${rest > 0 ? `<div style="color:${C.muted};font-size:12px;margin-top:6px">… 외 ${rest}묶음은 첨부 파일에서 확인</div>` : ''}
@@ -51,7 +51,7 @@ ${notes.length ? `<div style="color:${C.warn};font-size:12px;margin-top:8px">수
 <div style="font-size:20px;font-weight:bold">고객 동정 일일 리포트</div>
 <div style="color:${C.muted};font-size:12px">${esc(d.date)} · 생성 ${esc(kstDateTime(d.createdAt))} · AI 요약: ${d.llmOk ? esc(d.llmNote) : `미사용 (${esc(d.llmNote)})`}</div>
 <table cellpadding="0" cellspacing="0" style="margin-top:12px;border-collapse:collapse"><tr>
-${[['대상 고객', d.sections.length], ['새 사건', groups - follow], ['후속 보도', follow], ['인물 동정', events]].map(([k, v]) =>
+${[['대상', d.sections.length], ['새 사건', groups - follow], ['후속 보도', follow], ['인물 동정', events]].map(([k, v]) =>
     `<td style="padding:8px 18px 8px 0"><div style="font-size:20px;font-weight:bold">${v}</div><div style="font-size:12px;color:${C.muted}">${k}</div></td>`).join('')}
 </tr></table>
 ${quiet.length ? `<div style="color:${C.muted};font-size:12px;margin-top:6px">신규 동정 없음: ${quiet.map((s) => esc(s.customer.name)).join(', ')}</div>` : ''}

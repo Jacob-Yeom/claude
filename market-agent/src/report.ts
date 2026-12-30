@@ -13,6 +13,9 @@ export interface ReportData {
   date: string; createdAt: string; trigger: string; llmNote: string; llmOk: boolean; sections: CustomerSection[];
 }
 
+/** 분류 표시. 경쟁사만 색을 달리해 고객과 구분되게 한다. */
+export const relTag = (relation: string) => `<span class="tag rel${relation === '경쟁사' ? ' rival' : ''}">${esc(relation || '고객')}</span>`;
+
 export const SOURCE_LABEL: Record<string, string> = {
   news: '뉴스', naver_news: '뉴스(네이버)', blog: '블로그', cafe: '카페', homepage: '홈페이지',
 };
@@ -29,7 +32,8 @@ ul{margin:4px 0;padding-left:20px}li{margin:4px 0}
 .warn{color:var(--warn)}.dim{color:var(--muted)}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
 .kpi{display:flex;gap:24px;flex-wrap:wrap;margin-top:10px}.kpi b{font-size:20px;display:block}
-.toc a{margin-right:14px;white-space:nowrap}
+.toc a{margin-right:14px;white-space:nowrap}.toc b{color:var(--muted);font-weight:600;font-size:12px;margin-right:8px}.toc div{margin:3px 0}
+.tag.rel{color:var(--accent);border-color:var(--accent)}.tag.rel.rival{color:var(--warn);border-color:var(--warn)}
 details{margin-top:4px;font-size:12px}summary{cursor:pointer;color:var(--muted)}details ul{margin:4px 0 2px;padding-left:18px}details li{margin:2px 0}
 .follow{display:inline-block;font-size:11px;border:1px solid var(--warn);color:var(--warn);border-radius:4px;padding:0 6px;margin-left:6px;white-space:nowrap}
 .prior{font-size:12px;color:var(--muted);margin-top:3px}
@@ -74,7 +78,7 @@ export function renderReport(d: ReportData): string {
     }).join('');
     const notes = s.statuses.filter((st) => !st.ok).map((st) => `${esc(st.label)}: ${esc(st.note)}`);
     return `<div class="card" id="c${idx}">
-<h2>${esc(s.customer.name)} <span class="tag">${esc(s.customer.type)}</span></h2>
+<h2>${esc(s.customer.name)} ${relTag(s.customer.relation)}<span class="tag">${esc(s.customer.type)}</span></h2>
 <h3>주요 동정</h3>${hl}${imp}${ev}
 <h3>수집 자료 (${s.items.length}건${s.groups.length < s.items.length ? ` → 유사 기사 묶음 ${s.groups.length}건` : ''}${s.groups.some((g) => g.prior) ? ` · 그중 후속 보도 ${s.groups.filter((g) => g.prior).length}건` : ''})</h3>
 ${s.items.length ? `<table><tr><th>#</th><th>출처</th><th>제목</th><th>발행처</th><th>일시</th></tr>${rows}</table>` : '<p class="dim">신규 자료 없음</p>'}
@@ -85,8 +89,8 @@ ${notes.length ? `<p class="meta warn">수집 제한: ${notes.join(' / ')}</p>` 
 <title>고객 동정 일일 리포트 ${esc(d.date)}</title><style>${CSS}</style></head><body><div class="wrap">
 <h1>고객 동정 일일 리포트</h1>
 <div class="meta">${esc(d.date)} · 생성 ${esc(kstDateTime(d.createdAt))} · ${d.trigger === 'schedule' ? '자동' : '수동'} 실행 · AI 요약: ${d.llmOk ? esc(d.llmNote) : `<span class="warn">미사용 (${esc(d.llmNote)})</span>`}</div>
-<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상 고객</div><div><b>${total}</b>신규 자료</div><div><b>${groupTotal}</b>묶음(사건) 수</div><div><b>${groupTotal - followTotal}</b>새 사건</div><div><b>${followTotal}</b>후속 보도</div><div><b>${evTotal}</b>인물 동정</div></div>
-${active.length ? `<p class="toc">${d.sections.map((s, i) => (s.items.length || s.events.length) ? `<a href="#c${i}">${esc(s.customer.name)} (${s.groups.length})</a>` : '').join('')}</p>` : ''}
+<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상</div><div><b>${total}</b>신규 자료</div><div><b>${groupTotal}</b>묶음(사건) 수</div><div><b>${groupTotal - followTotal}</b>새 사건</div><div><b>${followTotal}</b>후속 보도</div><div><b>${evTotal}</b>인물 동정</div></div>
+${active.length ? `<div class="toc">${[...new Set(active.map((s) => s.customer.relation))].map((rel) => `<div><b>${esc(rel)}</b>${d.sections.map((s, i) => (s.customer.relation === rel && (s.items.length || s.events.length)) ? `<a href="#c${i}">${esc(s.customer.name)} (${s.groups.length})</a>` : '').join('')}</div>`).join('')}</div>` : ''}
 ${quiet.length ? `<p class="meta">신규 동정 없음: ${quiet.map((s) => esc(s.customer.name)).join(', ')}</p>` : ''}
 ${d.sections.length ? '' : '<p class="dim">등록된 고객이 없습니다. 먼저 고객을 등록하세요.</p>'}
 <p class="meta">같은 사건을 다룬 기사는 제목 유사도로 자동으로 묶었으며, 가장 먼저 발행된 기사를 대표로 표시합니다. 최근 7일 안에 이미 보고된 사건의 기사는 '후속'으로 표시하고 최초 보도를 함께 적습니다. 잘못 묶인 경우 '유사 보도 펼치기'에서 원문을 확인하세요.</p>
