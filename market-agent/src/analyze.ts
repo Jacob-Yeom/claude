@@ -1,6 +1,7 @@
 import { run, type Customer, type Item } from './db.js';
 import { chatJson } from './llm.js';
 import { PEOPLE_WORDS } from './collectors/types.js';
+import type { Group } from './cluster.js';
 
 export interface Highlight { text: string; refs: number[] }       // refs = 자료 번호(1부터)
 export interface PersonFinding { name: string; title: string; event: string; itemId: number }
@@ -31,11 +32,13 @@ const SYSTEM = `당신은 B2B 영업·사업개발 담당자를 돕는 시장분
 - 반드시 아래 형식의 JSON만 출력한다.`;
 
 /** 고객 1곳의 신규 자료를 요약하고 인물 동정을 뽑는다. LLM이 없으면 규칙 기반으로 인물만 뽑는다. */
-export async function analyzeCustomer(customer: Customer, items: Item[], useLlm: boolean): Promise<Analysis> {
-  const top = items.slice(0, 30);
+export async function analyzeCustomer(customer: Customer, groups: Group[], useLlm: boolean): Promise<Analysis> {
+  // 유사 기사는 대표 1건만 보내고, 보도 매체 수를 중요도 신호로 함께 준다.
+  const topGroups = groups.slice(0, 30);
+  const top = topGroups.map((g) => g.rep);
   if (useLlm && top.length) {
     const docs = top.map((it, i) =>
-      `[${i + 1}] (${it.source}${it.publisher ? '/' + it.publisher : ''}) ${it.title}${it.snippet ? ' — ' + it.snippet.slice(0, 200) : ''}`).join('\n');
+      `[${i + 1}] (${it.source}${it.publisher ? '/' + it.publisher : ''}${topGroups[i].members.length > 1 ? `, 유사 보도 ${topGroups[i].members.length}건` : ''}) ${it.title}${it.snippet ? ' — ' + it.snippet.slice(0, 200) : ''}`).join('\n');
     const user = `고객: ${customer.name} (${customer.type})${customer.aliases ? ' / 별칭: ' + customer.aliases : ''}
 ${customer.memo ? '관심사항: ' + customer.memo + '\n' : ''}
 [자료]
@@ -48,19 +51,22 @@ ${docs}
  "irrelevant":[2]}
 highlights는 중요도 순으로 최대 5개.`;
     const out = await chatJson(SYSTEM, user);
-    if (out && typeof out === 'object') return validate(out, top);
+    if (out && typeof out === 'object') return validate(out, topGroups);
   }
-  return { llmUsed: false, highlights: [], implication: null, people: rulePeople(top, names(customer)) };
+  return { llmUsed: false, highlights: [], implication: null, people: rulePeople(groups.flatMap((g) => [g.rep, ...g.members.filter((m) => m !== g.rep)]), names(customer), groups) };
 }
 
 /** LLM 출력 검증: 근거 번호가 실재하지 않는 문장, 자료에 이름이 없는 인물은 버린다. */
-function validate(out: any, items: Item[]): Analysis {
+function validate(out: any, groups: Group[]): Analysis {
+  const items = groups.map((g) => g.rep);
   const okRefs = (r: any): number[] =>
     [...new Set((Array.isArray(r) ? r : [r]).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= items.length))];
   const irrelevant = new Set(okRefs(out.irrelevant ?? []));
   for (const n of irrelevant) {
-    items[n - 1].relevant = 0;
-    run('UPDATE items SET relevant=0 WHERE id=?', items[n - 1].id);
+    for (const m of groups[n - 1].members) {   // 묶음 전체에 반영
+      m.relevant = 0;
+      run('UPDATE items SET relevant=0 WHERE id=?', m.id);
+    }
   }
   const clean = (h: any): Highlight | null => {
     const text = String(h?.text ?? '').trim();
@@ -81,7 +87,10 @@ function validate(out: any, items: Item[]): Analysis {
 }
 
 /** 규칙 기반 인물 추출: "홍길동 대표", "대표에 홍길동" 형태만 잡는다(오탐 가능 → 후보로만 등록). */
-export function rulePeople(items: Item[], orgNames: string[] = []): PersonFinding[] {
+export function rulePeople(items: Item[], orgNames: string[] = [], groups: Group[] = []): PersonFinding[] {
+  // 근거는 묶음의 대표 자료로 통일한다(리포트 번호와 맞추기 위해).
+  const repOf = new Map<number, number>();
+  for (const g of groups) for (const m of g.members) repOf.set(m.id, g.rep.id);
   const found = new Map<string, PersonFinding>();
   const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // "홍길동 가나테크 부사장" 형태
@@ -91,7 +100,7 @@ export function rulePeople(items: Item[], orgNames: string[] = []): PersonFindin
     const add = (name: string, title: string) => {
       if (!SURNAMES.includes(name[0]) || NOT_NAMES.has(name) || found.has(name)) return;
       if (TITLES.some((t) => name.includes(t)) || orgNames.some((o) => o.includes(name) || name.includes(o))) return;
-      found.set(name, { name, title, event: it.title.slice(0, 200), itemId: it.id });
+      found.set(name, { name, title, event: it.title.slice(0, 200), itemId: repOf.get(it.id) ?? it.id });
     };
     if (NAME_ORG_TITLE) for (const m of text.matchAll(NAME_ORG_TITLE)) add(m[1], m[2]);
     for (const m of text.matchAll(NAME_TITLE)) add(m[1], m[2]);

@@ -3,10 +3,11 @@ import type { Customer, Item } from './db.js';
 import type { Analysis } from './analyze.js';
 import type { PersonEvent } from './people.js';
 import type { SourceStatus } from './collectors/index.js';
+import type { Group } from './cluster.js';
 import { esc } from './util.js';
 
 export interface CustomerSection {
-  customer: Customer; items: Item[]; analysis: Analysis; events: PersonEvent[]; statuses: SourceStatus[];
+  customer: Customer; items: Item[]; groups: Group[]; analysis: Analysis; events: PersonEvent[]; statuses: SourceStatus[];
 }
 export interface ReportData {
   date: string; createdAt: string; trigger: string; llmNote: string; llmOk: boolean; sections: CustomerSection[];
@@ -29,17 +30,22 @@ ul{margin:4px 0;padding-left:20px}li{margin:4px 0}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;border-top:0}
 .kpi{display:flex;gap:24px;flex-wrap:wrap;margin-top:10px}.kpi b{font-size:20px;display:block}
 .toc a{margin-right:14px;white-space:nowrap}
+details{margin-top:4px;font-size:12px}summary{cursor:pointer;color:var(--muted)}details ul{margin:4px 0 2px;padding-left:18px}details li{margin:2px 0}
+.more{display:inline-block;font-size:11px;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:0 6px;margin-left:6px;white-space:nowrap}
 `;
 
 /** 리포트 1건을 단독으로 열 수 있는 HTML로 만든다. */
 export function renderReport(d: ReportData): string {
   const total = d.sections.reduce((n, s) => n + s.items.length, 0);
+  const groupTotal = d.sections.reduce((n, s) => n + s.groups.length, 0);
   const evTotal = d.sections.reduce((n, s) => n + s.events.length, 0);
   const active = d.sections.filter((s) => s.items.length || s.events.length);
   const quiet = d.sections.filter((s) => !s.items.length && !s.events.length);
 
   const section = (s: CustomerSection, idx: number) => {
-    const num = new Map(s.items.map((it, i) => [it.id, i + 1]));
+    // 번호는 묶음 단위로 매긴다. 묶음에 속한 모든 자료가 같은 번호를 가리킨다.
+    const num = new Map<number, number>();
+    s.groups.forEach((g, i) => g.members.forEach((m) => num.set(m.id, i + 1)));
     const refs = (r: number[]) => r.map((n) => `<a class="ref" href="#c${idx}-i${n}">[${n}]</a>`).join('');
     const a = s.analysis;
     const hl = a.highlights.length
@@ -51,15 +57,21 @@ export function renderReport(d: ReportData): string {
           const n = e.item ? num.get(e.item.id) : undefined;
           return `<li><span class="tag${e.type.includes('확인') ? ' warn' : ''}">${esc(e.type)}</span><b>${esc(e.person.name)}</b>${e.person.title ? ' ' + esc(e.person.title) : ''}${e.person.status !== 'confirmed' ? ' <span class="dim">(후보)</span>' : ''} — ${esc(e.summary)}${n ? refs([n]) : ''}</li>`;
         }).join('')}</ul>` : '';
-    const rows = s.items.map((it, i) => `<tr id="c${idx}-i${i + 1}"${it.relevant ? '' : ' class="dim"'}>
+    const rows = s.groups.map((g, i) => {
+      const it = g.rep;
+      const others = g.members.filter((m) => m !== it);
+      const more = others.length ? `<details><summary>유사 보도 ${others.length}건 펼치기</summary><ul>${others.map((m) =>
+        `<li><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.title)}</a> <span class="dim">${esc(m.publisher)} · ${esc(kstDateTime(m.published_at) || '일시 미상')}</span></li>`).join('')}</ul></details>` : '';
+      return `<tr id="c${idx}-i${i + 1}"${it.relevant ? '' : ' class="dim"'}>
 <td>${i + 1}</td><td><span class="tag">${esc(SOURCE_LABEL[it.source] ?? it.source)}</span></td>
-<td><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>${it.relevant ? '' : ' <span class="dim">(관련성 낮음)</span>'}${it.snippet ? `<div class="dim">${esc(it.snippet.slice(0, 160))}</div>` : ''}</td>
-<td>${esc(it.publisher)}</td><td style="white-space:nowrap">${esc(kstDateTime(it.published_at) || '일시 미상')}</td></tr>`).join('');
+<td><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>${others.length ? `<span class="more">외 ${others.length}건</span>` : ''}${it.relevant ? '' : ' <span class="dim">(관련성 낮음)</span>'}${it.snippet ? `<div class="dim">${esc(it.snippet.slice(0, 160))}</div>` : ''}${more}</td>
+<td>${esc(it.publisher)}</td><td style="white-space:nowrap">${esc(kstDateTime(it.published_at) || '일시 미상')}</td></tr>`;
+    }).join('');
     const notes = s.statuses.filter((st) => !st.ok).map((st) => `${esc(st.label)}: ${esc(st.note)}`);
     return `<div class="card" id="c${idx}">
 <h2>${esc(s.customer.name)} <span class="tag">${esc(s.customer.type)}</span></h2>
 <h3>주요 동정</h3>${hl}${imp}${ev}
-<h3>수집 자료 (${s.items.length}건)</h3>
+<h3>수집 자료 (${s.items.length}건${s.groups.length < s.items.length ? ` → 유사 기사 묶음 ${s.groups.length}건` : ''})</h3>
 ${s.items.length ? `<table><tr><th>#</th><th>출처</th><th>제목</th><th>발행처</th><th>일시</th></tr>${rows}</table>` : '<p class="dim">신규 자료 없음</p>'}
 ${notes.length ? `<p class="meta warn">수집 제한: ${notes.join(' / ')}</p>` : ''}</div>`;
   };
@@ -68,10 +80,11 @@ ${notes.length ? `<p class="meta warn">수집 제한: ${notes.join(' / ')}</p>` 
 <title>고객 동정 일일 리포트 ${esc(d.date)}</title><style>${CSS}</style></head><body><div class="wrap">
 <h1>고객 동정 일일 리포트</h1>
 <div class="meta">${esc(d.date)} · 생성 ${esc(kstDateTime(d.createdAt))} · ${d.trigger === 'schedule' ? '자동' : '수동'} 실행 · AI 요약: ${d.llmOk ? esc(d.llmNote) : `<span class="warn">미사용 (${esc(d.llmNote)})</span>`}</div>
-<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상 고객</div><div><b>${total}</b>신규 자료</div><div><b>${evTotal}</b>인물 동정</div></div>
-${active.length ? `<p class="toc">${d.sections.map((s, i) => (s.items.length || s.events.length) ? `<a href="#c${i}">${esc(s.customer.name)} (${s.items.length})</a>` : '').join('')}</p>` : ''}
+<div class="card"><div class="kpi"><div><b>${d.sections.length}</b>대상 고객</div><div><b>${total}</b>신규 자료</div><div><b>${groupTotal}</b>묶음(사건) 수</div><div><b>${evTotal}</b>인물 동정</div></div>
+${active.length ? `<p class="toc">${d.sections.map((s, i) => (s.items.length || s.events.length) ? `<a href="#c${i}">${esc(s.customer.name)} (${s.groups.length})</a>` : '').join('')}</p>` : ''}
 ${quiet.length ? `<p class="meta">신규 동정 없음: ${quiet.map((s) => esc(s.customer.name)).join(', ')}</p>` : ''}
 ${d.sections.length ? '' : '<p class="dim">등록된 고객이 없습니다. 먼저 고객을 등록하세요.</p>'}
+<p class="meta">같은 사건을 다룬 기사는 제목 유사도로 자동으로 묶었으며, 가장 먼저 발행된 기사를 대표로 표시합니다. 잘못 묶인 경우 '유사 보도 펼치기'에서 원문을 확인하세요.</p>
 <p class="meta">요약·시사점·인물 후보는 AI가 만든 초안이며 [번호]의 원문으로 확인해야 합니다. 인물 정보는 공개 보도에 나온 직함·인사 동정만 다룹니다.</p></div>
 ${d.sections.map((s, i) => (s.items.length || s.events.length || s.statuses.some((st) => !st.ok && st.note && !st.note.includes('미등록') && !st.note.includes('미설정'))) ? section(s, i) : '').join('')}
 </div></body></html>`;

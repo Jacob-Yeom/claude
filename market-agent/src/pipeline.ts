@@ -4,6 +4,7 @@ import { config, kstDate } from './config.js';
 import { all, get, run, nowIso, type Customer } from './db.js';
 import { collectCustomer } from './collectors/index.js';
 import { analyzeCustomer } from './analyze.js';
+import { clusterItems } from './cluster.js';
 import { applyFindings } from './people.js';
 import { llmStatus } from './llm.js';
 import { renderReport, type CustomerSection } from './report.js';
@@ -22,11 +23,17 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
     const sections: CustomerSection[] = [];
     for (const customer of customers) {
       const { newItems, statuses } = await collectCustomer(customer);
-      const analysis = await analyzeCustomer(customer, newItems, llm.ok);
-      const events = applyFindings(customer, analysis.people, newItems);
-      sections.push({ customer, items: newItems, analysis, events, statuses });
+      const stop = [customer.name, ...customer.aliases.split(',').map((s) => s.trim()).filter(Boolean)];
+      const groups = clusterItems(newItems, stop);
+      for (const g of groups) for (const m of g.members) {
+        m.group_id = g.rep.id;
+        run('UPDATE items SET group_id=? WHERE id=?', g.rep.id, m.id);
+      }
+      const analysis = await analyzeCustomer(customer, groups, llm.ok);
+      const events = applyFindings(customer, analysis.people, groups.map((g) => g.rep));
+      sections.push({ customer, items: newItems, groups, analysis, events, statuses });
     }
-    sections.sort((a, b) => b.items.length - a.items.length);
+    sections.sort((a, b) => b.groups.length - a.groups.length);
     const date = kstDate();
     const createdAt = nowIso();
     const html = renderReport({ date, createdAt, trigger: trigger === 'manual' ? 'manual' : 'schedule', llmNote: llm.note, llmOk: llm.ok, sections });
@@ -36,7 +43,7 @@ export async function runDaily(trigger: 'schedule' | 'manual' | 'catchup'): Prom
     const reportId = Number(run(
       `INSERT INTO reports (report_date, created_at, trigger, llm_used, item_count, file_name, html) VALUES (?,?,?,?,?,?,?)`,
       date, createdAt, trigger, llm.ok ? 1 : 0, itemCount, fileName, html).lastInsertRowid);
-    run(`UPDATE runs SET finished_at=?, status='ok', detail=? WHERE id=?`, nowIso(), `고객 ${customers.length}곳, 신규 ${itemCount}건`, runId);
+    run(`UPDATE runs SET finished_at=?, status='ok', detail=? WHERE id=?`, nowIso(), `고객 ${customers.length}곳, 신규 ${itemCount}건(${sections.reduce((n, s) => n + s.groups.length, 0)}묶음)`, runId);
     return { reportId };
   } catch (e: any) {
     run(`UPDATE runs SET finished_at=?, status='error', detail=? WHERE id=?`, nowIso(), String(e?.stack ?? e).slice(0, 1000), runId);

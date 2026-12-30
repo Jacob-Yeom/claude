@@ -27,6 +27,7 @@ before(async () => {
       return res.end(rss(
         item('가나테크, 국방 AI 사업 300억 수주', 'https://n.example/1', now) +
         item('가나테크 &amp; 다라시스템 MOU 체결', 'https://n.example/3', now) +
+        item('가나테크, 300억원 규모 국방 AI 사업 수주 성공', 'https://n.example/1b', new Date(Date.now() + 60_000).toUTCString()) +
         item('가나테크 옛날 기사', 'https://n.example/old', old)));
     }
     if (u.pathname.startsWith('/v1/search/')) {
@@ -80,7 +81,14 @@ test('수집 → 요약 → 인물 후보 → 리포트', async () => {
   // 오래된 기사·무관 블로그는 제외, 날짜 없는 카페·홈페이지 첫 수집분은 기준선
   assert.ok(!titles.some((t) => t.title.includes('옛날') || t.title.includes('맛집')));
   assert.ok(titles.filter((t) => ['cafe', 'homepage'].includes(t.source)).every((t) => t.is_baseline === 1));
-  assert.equal(rep1.item_count, 4);                       // 뉴스 3 + 블로그 1
+  assert.equal(rep1.item_count, 5);                       // 뉴스 4 + 블로그 1
+  // 같은 수주 건 기사 2건은 한 묶음이 되고, 먼저 발행된 기사가 대표다.
+  const grouped = all<any>(`SELECT url, group_id FROM items WHERE title LIKE '%300억%' ORDER BY url`);
+  assert.equal(grouped.length, 2);
+  assert.equal(new Set(grouped.map((g) => g.group_id)).size, 1);
+  assert.equal(get<any>('SELECT url FROM items WHERE id=?', grouped[0].group_id).url, 'https://n.example/1');
+  assert.match(rep1.html, /외 1건/);
+  assert.match(rep1.html, /유사 기사 묶음 4건/);
   assert.match(rep1.html, /가나테크 &amp; 다라시스템/);    // 엔티티 복원 후 재이스케이프
   assert.match(rep1.html, /300억 규모 수주/);
   assert.doesNotMatch(rep1.html, /지어낸 문장/);          // 근거 번호가 없는 문장은 버린다
@@ -115,4 +123,18 @@ test('규칙 기반 인물 추출의 오탐 방지', async () => {
   const mk = (title: string, id: number) => ({ id, title, snippet: '' } as any);
   const out = rulePeople([mk('가나테크 신임 대표 취임식 개최', 1), mk('이영수 가나테크 부사장 "수출 확대"', 2), mk('홍길동 상무, 전무 승진', 3)], ['가나테크']);
   assert.deepEqual(out.map((p) => `${p.name}/${p.title}`).sort(), ['이영수/부사장', '홍길동/상무']);
+});
+
+test('유사 기사 묶기: 같은 사건은 묶고 다른 사건은 묶지 않는다', async () => {
+  const { clusterItems } = await import('../src/cluster.js');
+  const mk = (title: string, id: number) => ({ id, title, published_at: new Date(2026, 0, 1, 12 - id).toISOString() } as any);
+  const g = clusterItems([
+    mk('가나테크, 1491억원 규모 전차 포수조준경 수주', 1),
+    mk('가나테크, 방사청과 1,491억원 규모 공급 계약...K1E2 전차 성능 개량', 2),
+    mk('가나테크, 1천491억원 규모 전차 포수조준경 양산 계약', 3),
+    mk('가나테크, 차세대 전술통신 핵심기술 개발 주도', 4),
+    mk('가나테크, 연말 이웃돕기 성금 40억원 기탁', 5),
+  ], ['가나테크']);
+  assert.deepEqual(g.map((x) => x.members.map((m: any) => m.id)), [[1, 2, 3], [4], [5]]);
+  assert.equal(g[0].rep.id, 3);   // 가장 먼저 발행된 기사가 대표
 });

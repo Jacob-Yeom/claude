@@ -113,14 +113,25 @@ async function showActivity(c) {
   const days = [...Array(14)].map((_, i) => new Date(Date.now() - (13 - i) * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }));
   const counts = days.map((d) => a.daily.find((x) => x.d === d)?.n ?? 0);
   const max = Math.max(1, ...counts);
+  // 유사 기사는 대표(묶음의 group_id에 해당하는 자료) 아래로 접는다.
+  const byId = new Map(a.items.map((i) => [i.id, i]));
+  const map = new Map();
+  for (const i of a.items) {
+    const key = i.group_id && byId.has(i.group_id) ? i.group_id : i.id;
+    if (!map.has(key)) map.set(key, { rep: byId.get(key), others: [] });
+    if (i.id !== key) map.get(key).others.push(i);
+  }
+  const groups = [...map.values()];
+  const link = (i) => `<a href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>`;
   $('#activity').hidden = false;
-  $('#activity').innerHTML = `<h2>${esc(c.name)} — 최근 동정</h2>
+  $('#activity').innerHTML = `<h2>${esc(c.name)} — 최근 동정 <span class="dim" style="font-size:13px;font-weight:400">자료 ${a.items.length}건 · ${groups.length}묶음</span></h2>
     <h3 style="margin-top:14px">최근 14일 언급량 (수집 자료 건수)</h3>
     <div class="bars">${counts.map((n) => `<div style="height:${(n / max) * 100}%">${n ? `<span>${n}</span>` : ''}</div>`).join('')}</div>
     <div class="axis">${days.map((d) => `<span>${d.slice(8)}</span>`).join('')}</div>
-    <ul class="timeline">${a.items.length ? a.items.map((i) => `<li${i.relevant ? '' : ' class="dim"'}><span class="tag">${esc(SRC[i.source] || i.source)}</span>
-      <a href="${esc(safeUrl(i.url))}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>
-      <span class="dim"> ${esc(i.publisher)} · ${esc(kst(i.published_at || i.collected_at))}</span></li>`).join('') : '<li class="dim">수집된 자료가 없습니다.</li>'}</ul>`;
+    <ul class="timeline">${groups.length ? groups.map(({ rep: i, others }) => `<li${i.relevant ? '' : ' class="dim"'}><span class="tag">${esc(SRC[i.source] || i.source)}</span>
+      ${link(i)}${others.length ? ` <span class="tag more">외 ${others.length}건</span>` : ''}
+      <span class="dim"> ${esc(i.publisher)} · ${esc(kst(i.published_at || i.collected_at))}</span>
+      ${others.length ? `<details><summary>유사 보도 ${others.length}건 펼치기</summary><ul>${others.map((o) => `<li>${link(o)} <span class="dim">${esc(o.publisher)} · ${esc(kst(o.published_at || o.collected_at))}</span></li>`).join('')}</ul></details>` : ''}</li>`).join('') : '<li class="dim">수집된 자료가 없습니다.</li>'}</ul>`;
   $('#activity').scrollIntoView({ behavior: 'smooth' });
 }
 

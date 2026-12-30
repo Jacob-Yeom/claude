@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 `);
 
+// 기존 DB에 새 컬럼 추가(유사 기사 묶음의 대표 자료 id)
+if (!(db.prepare(`PRAGMA table_info(items)`).all() as { name: string }[]).some((c) => c.name === 'group_id'))
+  db.exec('ALTER TABLE items ADD COLUMN group_id INTEGER');
+
 export interface Customer {
   id: number; name: string; type: string; homepage_url: string; news_url: string;
   aliases: string; memo: string; active: number; created_at: string;
@@ -90,7 +94,7 @@ export interface Customer {
 export interface Item {
   id: number; customer_id: number; source: string; category: string; title: string;
   title_key: string; url: string; snippet: string; publisher: string;
-  published_at: string | null; collected_at: string; is_baseline: number; relevant: number;
+  published_at: string | null; collected_at: string; is_baseline: number; relevant: number; group_id: number | null;
 }
 export interface Person {
   id: number; customer_id: number; name: string; title: string; dept: string;

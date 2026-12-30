@@ -53,8 +53,8 @@ app.delete<{ Params: { id: string } }>('/api/customers/:id', (req) => {
 
 // 고객 상세: 최근 자료(타임라인) + 14일 언급량
 app.get<{ Params: { id: string } }>('/api/customers/:id/activity', (req) => ({
-  items: all(`SELECT id, source, category, title, url, publisher, published_at, collected_at, relevant FROM items
-              WHERE customer_id=? AND is_baseline=0 ORDER BY COALESCE(published_at, collected_at) DESC LIMIT 100`, req.params.id),
+  items: all(`SELECT id, group_id, source, category, title, url, publisher, published_at, collected_at, relevant FROM items
+              WHERE customer_id=? AND is_baseline=0 ORDER BY COALESCE(published_at, collected_at) DESC LIMIT 300`, req.params.id),
   daily: all(`SELECT date(COALESCE(published_at, collected_at), '+9 hours') d, COUNT(*) n FROM items
               WHERE customer_id=? AND is_baseline=0 AND relevant=1
                 AND COALESCE(published_at, collected_at) >= datetime('now','-14 days')
