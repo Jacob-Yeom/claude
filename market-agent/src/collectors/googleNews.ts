@@ -5,7 +5,7 @@ import { PEOPLE_WORDS, PEOPLE_RE, type CollectContext, type CollectResult, type 
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text' });
 
-async function search(q: string, category: RawItem['category']): Promise<RawItem[]> {
+async function search(q: string, personQuery: boolean): Promise<RawItem[]> {
   const url = `${config.googleNewsBase}/rss/search?q=${encodeURIComponent(q)}&hl=ko&gl=KR&ceid=KR:ko`;
   const xml = parser.parse(await fetchText(url));
   let rows = xml?.rss?.channel?.item ?? [];
@@ -16,7 +16,7 @@ async function search(q: string, category: RawItem['category']): Promise<RawItem
     if (publisher && title.endsWith(` - ${publisher}`)) title = title.slice(0, -publisher.length - 3);
     return {
       source: 'news',
-      category: category === 'people' || PEOPLE_RE.test(title) ? 'people' : 'news',
+      category: personQuery || PEOPLE_RE.test(title) ? 'people' : 'news',
       title, url: String(r.link ?? ''), snippet: '', publisher, published_at: toIso(r.pubDate),
     };
   });
@@ -27,15 +27,16 @@ export async function collectGoogleNews(ctx: CollectContext): Promise<CollectRes
   const label = 'Google 뉴스';
   const who = ctx.names.map((n) => `"${n}"`).join(' OR ');
   const when = `when:${config.lookbackDays}d`;
-  const queries: [string, RawItem['category']][] = [
-    [`${who} ${when}`, 'news'],
-    [`(${who}) (${PEOPLE_WORDS.slice(0, 6).join(' OR ')}) ${when}`, 'people'],
-    ...ctx.personNames.slice(0, 10).map((p): [string, RawItem['category']] => [`"${ctx.customer.name}" "${p}" ${when}`, 'people']),
+  // [검색어, 확정 인물 이름 검색 여부]
+  const queries: [string, boolean][] = [
+    [`${who} ${when}`, false],
+    [`(${who}) (${PEOPLE_WORDS.slice(0, 6).join(' OR ')}) ${when}`, false],
+    ...ctx.personNames.slice(0, 10).map((p): [string, boolean] => [`"${ctx.customer.name}" "${p}" ${when}`, true]),
   ];
   const items: RawItem[] = [];
   const errors: string[] = [];
-  for (const [q, cat] of queries) {
-    try { items.push(...(await search(q, cat))); } catch (e: any) { errors.push(e.message); }
+  for (const [q, person] of queries) {
+    try { items.push(...(await search(q, person))); } catch (e: any) { errors.push(e.message); }
   }
   return { label, items, error: errors.length === queries.length ? errors[0] : undefined };
 }
