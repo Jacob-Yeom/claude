@@ -98,6 +98,8 @@
     if (d.stage === 4) p += d.disc * 1.1 + sk.nego * 0.025;
     if (d.stage === 3) p += d.pocB + sk.prop * 0.02;
     if (d.needSponsor && d.stage >= 3 && d.sponsorUntil < S.week) p -= 0.18;
+    if (S.week >= AX.TUNE.yearEndW) p -= AX.TUNE.yearEnd; // 연말 예산 소진: 4분기에는 신규 계약 결정이 어려워진다
+    if (d.isNew) p -= AX.TUNE.newPen; // 신규 발굴 고객은 첫 거래라 단계 통과가 더디다
     return clamp(p, 0.08, 0.96);
   };
   E.forecast = function (S) {
@@ -208,7 +210,7 @@
       S.stats.gates.ok++;
       if (d.stage === 4) { win(S, d); return; }
       d.stage++; d.prog = 0; d.wait = S.week + Math.round(U(S, 1, d.grp === 'A' ? AX.TUNE.waitA : AX.TUNE.waitB));
-      if (d.stage === 2 && d.amt == null) { d.amt = d.pot; d.hist.push({ w: S.week, t: `과제 정의 — 금액 ${(d.pot / 100).toFixed(1)}억 반영(가정값)` }); }
+      if (d.stage === 2 && d.amt == null) { scope(S, d); }
       d.hist.push({ w: S.week, t: `등급 상향 → ${AX.GRADES[d.stage]} (${AX.STAGES[d.stage]})` });
       addLog(S, 'gate', `등급 상향 — ${d.client} ${AX.GRADES[d.stage - 1]} → ${AX.GRADES[d.stage]}`, d.id);
       reward(S, 30, `등급 상향: ${d.client} → ${AX.GRADES[d.stage]}`);
@@ -219,6 +221,11 @@
       d.prog = 45; d.rel = clamp(d.rel - 4, 5, 100); d.fails = (d.fails || 0) + 1;
       d.hist.push({ w: S.week, t: `${AX.STAGES[d.stage + 1] || '계약'} 단계 진입 실패 — 재시도` });
     }
+  }
+  // 금액 미정 건은 과제 정의 때 범위가 확정되며, 잠재 금액(총예산·가격안)보다 줄어드는 것이 보통이다
+  function scope(S, d) {
+    const k = U(S, AX.TUNE.scope[0], AX.TUNE.scope[1]); d.amt = Math.max(50, Math.round((d.pot * k) / 10) * 10);
+    d.hist.push({ w: S.week, t: `과제 정의 — 범위 확정 ${(d.amt / 100).toFixed(1)}억 (잠재 ${(d.pot / 100).toFixed(1)}억의 ${Math.round(k * 100)}%)` });
   }
   function resolve(S, act, tech) {
     const A = AX.ACTIONS[act.type], sk = S.agent.skills; S.stats.ap[act.type] = (S.stats.ap[act.type] || 0) + A.ap;
@@ -297,7 +304,7 @@
         if (d.comp) p -= (d.comp.inf / 100) * 0.3;
         p = clamp(p, 0.08, 0.95);
         if (rnd(S) < p) {
-          d.fundState = 'won'; if (d.stage < 3) { d.stage = 3; d.prog = 40; if (d.amt == null) d.amt = d.pot; }
+          d.fundState = 'won'; if (d.stage < 3) { d.stage = 3; d.prog = 40; if (d.amt == null) scope(S, d); }
           d.hist.push({ w, t: `${AX.PROGRAMS[pk].name} 선정 (선정 확률 ${Math.round(p * 100)}%)` }); addLog(S, 'gov', `지원사업 선정 — ${d.client} · ${AX.PROGRAMS[pk].name}`, d.id); reward(S, 50, `지원사업 선정: ${d.client}`);
         } else {
           d.fundState = 'failed'; d.rel = clamp(d.rel - 5, 5, 100);
@@ -327,7 +334,7 @@
       E.active(S).forEach((d) => {
         if (d.comp || d.stage < 1 || n >= C.max || d.compImmune > S.week) return;
         const a = E.compAffinity(C, d); if (a < 0.25) return;
-        if (rnd(S) < AX.TUNE.compEntry * a * ag * (d.stage >= 2 ? 1.5 : 0.8) * (amtOf(d) >= 500 ? 1.4 : 1)) {
+        if (rnd(S) < AX.TUNE.compEntry * a * ag * (d.stage >= 2 ? 1.5 : 0.8) * (amtOf(d) >= 500 ? AX.TUNE.bigComp : 1)) {
           d.comp = { id: ck, inf: Math.round(U(S, 18, 34)), since: S.week }; n++;
           d.hist.push({ w: S.week, t: `경쟁 진입: ${C.name}` }); addLog(S, 'comp', `경쟁 진입 — ${d.client} 건에 ${C.name}`, d.id);
         }

@@ -189,7 +189,7 @@
   };
   AX.REPS = { 1: { name: '영업대표 ALPHA', area: '방산제조·철강 / 아웃바운드' }, 2: { name: '영업대표 BRAVO', area: '자동차부품·인콜' } };
   // 밸런스 계수(가정). sim.mjs 로 점검한다.
-  AX.TUNE = { gain: 24, gate: [0.86, 0.72, 0.5, 0.64, 0.7], waitA: 4, waitB: 3, compEntry: 0.085, tfPow: 0.88, gov: -0.04, event: 0.24 };
+  AX.TUNE = { gain: 24, gate: [0.86, 0.72, 0.5, 0.64, 0.7], waitA: 4, waitB: 3, compEntry: 0.085, tfPow: 0.3, gov: -0.04, event: 0.24, yearEndW: 34, yearEnd: 0.28, newPen: 0.16, bigComp: 2.3, scope: [0.3, 0.65] };
   AX.LEVELS = [
     [0, '영업대표'], [800, '선임 영업대표'], [2000, '수석 영업대표'], [3600, '에이스'], [5600, '지역 총괄'], [8000, '톱 세일즈'], [11000, '레전드'],
   ];
