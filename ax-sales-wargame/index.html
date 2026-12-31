@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AX-2027 영업 워게임</title>
+<meta name="claude:search" content="제조 AX 영업 조직의 1년(52주)을 주 단위로 진행하는 영업 시뮬레이션 워게임. 영업 에이전트가 월간·주간 목표와 미션을 세워 파이프라인을 수주로 바꾸고, 사용자는 센터장으로서 결재하고 작전지도와 모니터링 화면으로 과정을 지켜본다. 어두운 남색 작전상황실 화면에 지도, 칸반, 차트가 있다. 세일즈 시뮬레이터, 턴제 전략 게임.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=Saira+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div><b>AX-2027</b><small>제조AX 영업 워게임 · 작전상황실</small></div>
+    </div>
+    <div class="clock" id="clock"></div>
+    <div class="tl" id="timeline" aria-label="52주 작전 달력"></div>
+    <div class="ctl" id="controls"></div>
+  </header>
+  <section class="kpis" id="kpis" aria-label="핵심 지표"></section>
+  <div class="main">
+    <nav class="tabs" id="tabs" aria-label="화면 전환"></nav>
+    <main class="view" id="view"></main>
+    <aside class="rail" id="rail" aria-label="금주 작전과 결재"></aside>
+  </div>
+</div>
+<div class="drawer" id="drawer" hidden></div>
+<div class="modal" id="modal" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="tip" id="tip" hidden></div>
+<canvas id="confetti" hidden></canvas>
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script src="agent.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
