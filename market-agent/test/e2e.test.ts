@@ -311,3 +311,36 @@ test('분류: 리포트는 고객 → 경쟁사 순으로 배치되고, AI에는
   assert.ok(lastPrompts.some((p) => p.includes('분류: 고객') && p.includes(RELATION_VIEW['고객'])));
   run(`DELETE FROM customers WHERE name='가가경쟁'`);
 });
+
+test('환경설정: 저장하면 바로 적용되고, 비밀 값은 노출되지 않으며, 잘못된 값은 거부된다', async () => {
+  const { config } = await import('../src/config.js');
+  const { saveSettings, publicSettings, loadSettings } = await import('../src/settings.js');
+  const { get } = await import('../src/db.js');
+
+  const r = saveSettings({ ollamaModel: 'qwen3.6:35b', lookbackDays: '5', smtpHost: 'smtp.test.example', smtpPort: '465', smtpPass: 'p@ss', mailTo: 'a@test.example; b@test.example', reportCron: '30 6 * * *', weeklyDay: '-1', pdfEnabled: false });
+  assert.deepEqual([r.ok, r.cronChanged], [true, true]);
+  assert.deepEqual([config.ollamaModel, config.lookbackDays, config.smtpPort, config.smtpSecure, config.reportCron, config.weeklyDay, config.pdfEnabled],
+    ['qwen3.6:35b', 5, 465, true, '30 6 * * *', -1, false]);
+  assert.deepEqual(config.mailTo, ['a@test.example', 'b@test.example']);
+
+  const pub = publicSettings() as any;
+  assert.deepEqual(pub.smtpPass, { set: true });                  // 값은 내보내지 않는다
+  assert.ok(!JSON.stringify(pub).includes('p@ss'));
+  assert.equal(pub.mailTo, 'a@test.example, b@test.example');
+
+  saveSettings({ smtpPass: '', smtpHost: 'smtp2.test.example' });  // 빈 칸이면 기존 비밀번호 유지
+  assert.equal(config.smtpPass, 'p@ss');
+  saveSettings({}, ['smtpPass']);                                   // 지우기
+  assert.equal(config.smtpPass, '');
+
+  const bad = saveSettings({ mailTo: 'not-an-email', lookbackDays: '99', reportCron: 'abc', ollamaUrl: 'ftp://x', smtpHost: 'should-not-save' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors.length, 4);
+  assert.equal(config.smtpHost, 'smtp2.test.example');             // 하나라도 틀리면 아무것도 저장하지 않는다
+
+  // 다시 시작해도 유지된다(DB에서 읽어 적용)
+  Object.assign(config, { ollamaModel: 'x', lookbackDays: 2 });
+  loadSettings();
+  assert.deepEqual([config.ollamaModel, config.lookbackDays], ['qwen3.6:35b', 5]);
+  assert.equal(get<any>(`SELECT value FROM settings WHERE key='weeklyDay'`).value, '-1');
+});

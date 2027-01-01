@@ -15,8 +15,8 @@ async function api(path, method = 'GET', body) {
 let customers = [];
 document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
   document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
-  for (const t of ['reports', 'customers', 'people']) $('#tab-' + t).hidden = t !== b.dataset.tab;
-  ({ reports: loadReports, customers: loadCustomers, people: loadPeople })[b.dataset.tab]();
+  for (const t of ['reports', 'customers', 'people', 'settings']) $('#tab-' + t).hidden = t !== b.dataset.tab;
+  ({ reports: loadReports, customers: loadCustomers, people: loadPeople, settings: loadSettings })[b.dataset.tab]();
 });
 
 // ── 상태·실행 ──
@@ -204,6 +204,74 @@ async function showEvents(p) {
       ${e.item_url ? `<a href="${esc(safeUrl(e.item_url))}" target="_blank" rel="noopener noreferrer">원문</a>` : ''} <span class="dim">${esc(kst(e.created_at))}</span></li>`).join('')
       : '<li class="dim">기록된 동정이 없습니다.</li>') + '</ul>';
   $('#personEvents').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ── 환경설정 ──
+const DAYS = [['-1', '자동 생성 안 함'], ['1', '월요일'], ['2', '화요일'], ['3', '수요일'], ['4', '목요일'], ['5', '금요일'], ['6', '토요일'], ['0', '일요일']];
+let setCur = {};
+const inp = (key, label, opt = {}) => `<label>${esc(label)}<input type="${opt.type || 'text'}" data-k="${key}" value="${esc(setCur[key] ?? '')}" placeholder="${esc(opt.ph || '')}"${opt.min !== undefined ? ` min="${opt.min}" max="${opt.max}"` : ''}></label>`;
+const secret = (key, label) => `<label>${esc(label)} ${setCur[key]?.set ? '<span class="tag ok">설정됨</span>' : '<span class="tag cand">미설정</span>'}
+  <input type="password" data-k="${key}" autocomplete="new-password" placeholder="${setCur[key]?.set ? '바꿀 때만 입력 (빈 칸이면 기존 값 유지)' : ''}"></label>
+  ${setCur[key]?.set ? `<label class="chk"><input type="checkbox" data-clear="${key}"> 저장된 값 지우기</label>` : ''}`;
+const chk = (key, label) => `<label class="chk"><input type="checkbox" data-k="${key}"${setCur[key] ? ' checked' : ''}> ${esc(label)}</label>`;
+const testRes = {};   // 확인 결과는 화면을 다시 그려도 남긴다
+const testBtn = (what, label) => `<div class="test"><button data-test="${what}">${esc(label)}</button><span class="res" id="res-${what}">${testRes[what] || ''}</span></div>`;
+
+async function loadSettings() {
+  try { setCur = await api('/api/settings'); }
+  catch (e) { $('#setBody').innerHTML = `<div class="card dim">${esc(e.message)}</div>`; $('#setSave').hidden = true; return; }
+  const m = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(setCur.reportCron);   // "분 시 * * *" 형태면 시각 입력으로 보여 준다
+  const time = m ? `${m[2].padStart(2, '0')}:${m[1].padStart(2, '0')}` : '';
+  $('#setBody').innerHTML = `
+  <div class="card"><h3>AI 요약 (로컬 Ollama)</h3><p class="hint">꺼져 있으면 요약 없이 원문 목록만 리포트합니다.</p>
+    ${inp('ollamaUrl', 'Ollama 주소', { ph: 'http://127.0.0.1:11434' })}
+    <label>AI 모델<input type="text" data-k="ollamaModel" value="${esc(setCur.ollamaModel)}" list="modelList" placeholder="qwen3.5:9b"></label><datalist id="modelList"></datalist>
+    ${testBtn('llm', '저장하고 연결 확인')}</div>
+  <div class="card"><h3>검색</h3><p class="hint">뉴스(Google)는 키 없이 수집합니다. 블로그·카페는 네이버 검색 API 키(무료, developers.naver.com)가 있어야 합니다.</p>
+    ${inp('naverId', '네이버 Client ID')}${secret('naverSecret', '네이버 Client Secret')}
+    ${inp('lookbackDays', '며칠 전 자료까지 수집할지 (1~14)', { type: 'number', min: 1, max: 14 })}
+    ${testBtn('search', '저장하고 검색 확인')}</div>
+  <div class="card"><h3>메일 발송</h3><p class="hint">서버 주소와 받는 사람이 비어 있으면 메일을 보내지 않습니다. 서버 정보는 사내 IT 담당자에게 확인하세요.</p>
+    <div class="row">${inp('smtpHost', '메일 서버 주소 (SMTP)', { ph: 'smtp.example.com' })}${inp('smtpPort', '포트', { type: 'number', min: 1, max: 65535 })}</div>
+    ${inp('smtpUser', '계정')}${secret('smtpPass', '비밀번호')}
+    ${inp('mailFrom', '보내는 사람 (비우면 계정과 같음)')}${inp('mailTo', '받는 사람 (여러 명은 쉼표로 구분)')}
+    ${chk('mailOnManual', '수동 실행([지금 수집·리포트]) 때도 메일 발송')}
+    ${testBtn('mail', '저장하고 시험 메일 보내기')}</div>
+  <div class="card"><h3>리포트 일정·저장</h3>
+    ${time ? `<label>일일 리포트 시각 (한국시간)<input type="time" id="setTime" value="${time}"></label>`
+      : `${inp('reportCron', '일일 리포트 시각 (cron 형식)')}<p class="hint">.env에서 직접 지정한 형식이라 그대로 표시합니다.</p>`}
+    <label>주간 리포트 요일<select data-k="weeklyDay">${DAYS.map(([v, t]) => `<option value="${v}"${String(setCur.weeklyDay) === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    <div style="margin-top:14px">${chk('pdfEnabled', '리포트를 PDF로도 저장')}${chk('xlsxEnabled', '리포트를 엑셀로도 저장')}</div>
+    <p class="hint" style="margin-top:14px">접속 주소·포트(HOST, PORT)와 PDF용 브라우저 경로(PDF_BROWSER)는 보안상 <code>.env</code> 파일에서만 바꿀 수 있습니다.</p></div>`;
+  $('#setSave').hidden = false;
+  $('#setBody').querySelectorAll('[data-test]').forEach((b) => b.onclick = () => runTest(b.dataset.test));
+}
+
+async function saveSettings() {
+  const values = {}, clear = [];
+  $('#setBody').querySelectorAll('[data-k]').forEach((el) => { values[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; });
+  $('#setBody').querySelectorAll('[data-clear]').forEach((el) => { if (el.checked) clear.push(el.dataset.clear); });
+  const t = $('#setTime');
+  if (t) { if (!t.value) throw new Error('일일 리포트 시각을 입력하세요.'); const [h, m] = t.value.split(':').map(Number); values.reportCron = `${m} ${h} * * *`; }
+  await api('/api/settings', 'PUT', { values, clear });
+  await loadSettings(); loadStatus();
+}
+const setMsg = (text, ok) => { const el = $('#setMsg'); el.textContent = text; el.style.color = ok ? 'var(--ok)' : 'var(--warn)'; };
+$('#setSave').onclick = async () => {
+  try { await saveSettings(); setMsg('저장했습니다. 바로 적용됩니다.', true); } catch (e) { setMsg(e.message, false); }
+};
+async function runTest(what) {
+  try { await saveSettings(); } catch (e) { setMsg(e.message, false); return; }
+  setMsg('저장했습니다.', true);
+  const show = (html) => { testRes[what] = html; const el = $('#res-' + what); if (el) el.innerHTML = html; };
+  const line = (ok, text) => `<span class="res ${ok ? 'ok' : 'bad'}">${esc(text)}</span>`;
+  show('확인 중…');
+  try {
+    const r = await api(`/api/settings/test/${what}`, 'POST');
+    if (what === 'search') show(r.results.map((x) => line(x.ok, `${x.label}: ${x.note}`)).join('<br>'));
+    else show(line(r.ok, r.note + (what === 'llm' && !r.ok && r.models?.length ? ` — 설치된 모델: ${r.models.join(', ')}` : '')));
+    if (what === 'llm') $('#modelList').innerHTML = (r.models || []).map((m) => `<option value="${esc(m)}">`).join('');
+  } catch (e) { show(line(false, e.message)); }
 }
 
 loadStatus();

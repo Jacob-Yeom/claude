@@ -13,6 +13,7 @@
     <button data-tab="reports" class="on">리포트</button>
     <button data-tab="customers">관심 대상</button>
     <button data-tab="people">인물</button>
+    <button data-tab="settings">환경설정</button>
   </nav>
   <div class="status" id="status"></div>
   <button id="weeklyBtn">주간 리포트 생성</button>
@@ -40,6 +41,12 @@
     <p class="hint">'후보'는 보도에서 자동 추출된 미확인 인물입니다. 확인 후 '확정'하면 매일 이름으로 추가 검색합니다. 공개 보도에 나온 직함·인사 동정만 다룹니다.</p>
     <table id="peopleTable"></table>
     <div id="personEvents" class="card" hidden></div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div class="toolbar"><h2>환경설정</h2><span id="setMsg" class="hint" style="margin:0"></span><button class="primary" id="setSave">저장</button></div>
+    <p class="hint">여기서 저장한 값은 바로 적용되며 <code>.env</code> 파일의 값보다 우선합니다. 비밀번호·키는 저장 후 화면에 다시 표시되지 않습니다.</p>
+    <div id="setBody" class="setgrid"></div>
   </section>
 </main>
 

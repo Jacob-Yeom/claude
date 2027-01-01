@@ -15,6 +15,15 @@ export async function llmStatus(): Promise<{ ok: boolean; note: string }> {
   }
 }
 
+/** 설정 화면용: Ollama에 설치된 모델 목록 */
+export async function listModels(): Promise<string[]> {
+  try {
+    const res = await fetch(`${config.ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    const json: any = await res.json();
+    return (json.models ?? []).map((m: any) => String(m.name));
+  } catch { return []; }
+}
+
 /** JSON으로만 답하도록 요청한다. 실패하면 null. */
 export async function chatJson(system: string, user: string): Promise<any | null> {
   try {

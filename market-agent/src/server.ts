@@ -4,15 +4,19 @@ import { join } from 'node:path';
 import { config, ROOT } from './config.js';
 import { all, get, run, nowIso, RELATIONS, type Customer, type Person } from './db.js';
 import { cleanupStaleRuns, isRunning, runDaily } from './pipeline.js';
-import { startScheduler } from './scheduler.js';
-import { llmStatus } from './llm.js';
-import { mailConfigured, sendReport } from './mail.js';
+import { reschedule, startScheduler } from './scheduler.js';
+import { loadSettings, publicSettings, saveSettings } from './settings.js';
+import { collectGoogleNews } from './collectors/googleNews.js';
+import { collectNaver } from './collectors/naver.js';
+import { listModels, llmStatus } from './llm.js';
+import { mailConfigured, sendReport, sendTestMail } from './mail.js';
 import { findBrowser, makePdf, pdfPath } from './pdf.js';
 import { createReadStream } from 'node:fs';
 import { makeXlsx, xlsxPath } from './xlsx.js';
 import { isWeeklyRunning, runWeekly } from './weekly.js';
 import { isHttpUrl } from './util.js';
 
+loadSettings();   // 화면에서 저장한 설정을 .env 위에 덮어쓴다
 const app = Fastify({ logger: { level: 'warn' } });
 app.register(fastifyStatic, { root: join(ROOT, 'public') });
 
@@ -141,6 +145,40 @@ app.post('/api/run', (_req, reply) => {
   runDaily('manual').catch((e) => app.log.error(e));
   return reply.code(202).send({ started: true });
 });
+// ── 환경설정 ─────────────────────────────────────
+// 메일 수신자·서버 주소를 바꿀 수 있으므로, 이 프로그램이 실행 중인 PC에서만 허용한다.
+const isLocal = (req: { ip: string }) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
+const localOnly = (req: any, reply: any) => {
+  if (isLocal(req)) return true;
+  reply.code(403).send({ error: '환경설정은 이 프로그램이 실행 중인 PC에서만 볼 수 있고 바꿀 수 있습니다.' });
+  return false;
+};
+app.get('/api/settings', (req, reply) => (localOnly(req, reply) ? publicSettings() : reply));
+app.put('/api/settings', (req, reply) => {
+  if (!localOnly(req, reply)) return reply;
+  const b: any = req.body ?? {};
+  const r = saveSettings(b.values ?? {}, Array.isArray(b.clear) ? b.clear.map(String) : []);
+  if (!r.ok) return bad(reply, r.errors.join(' / '));
+  if (r.cronChanged) reschedule();
+  return { ok: true };
+});
+app.post<{ Params: { what: string } }>('/api/settings/test/:what', async (req, reply) => {
+  if (!localOnly(req, reply)) return reply;
+  if (req.params.what === 'llm') {
+    const [status, models] = await Promise.all([llmStatus(), listModels()]);
+    return { ok: status.ok, note: status.ok ? `정상: ${status.note} 사용 가능` : status.note, models };
+  }
+  if (req.params.what === 'mail') return sendTestMail();
+  if (req.params.what === 'search') {
+    const ctx = { customer: { name: '삼성전자' } as Customer, names: ['삼성전자'], personNames: [] };
+    const [g, n] = await Promise.all([collectGoogleNews(ctx), collectNaver(ctx)]);
+    const line = (r: { label: string; items: unknown[]; error?: string; skipped?: string }) =>
+      ({ label: r.label, ok: !r.error && !r.skipped && r.items.length > 0, note: r.skipped ?? r.error ?? (r.items.length ? `정상 (시험 검색 ${r.items.length}건)` : '응답은 왔지만 결과 0건') });
+    return { results: [line(g), line(n)] };
+  }
+  return reply.code(404).send({ error: '알 수 없는 시험 항목' });
+});
+
 app.post('/api/run-weekly', async (_req, reply) => {
   if (isWeeklyRunning()) return reply.code(409).send({ error: '이미 실행 중입니다.' });
   try { return await runWeekly('manual'); } catch (e: any) { return reply.code(500).send({ error: `주간 리포트 실패: ${e.message}` }); }

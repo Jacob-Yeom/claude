@@ -22,7 +22,7 @@ export const config = {
   lookbackDays: Math.max(1, Number(env('LOOKBACK_DAYS', '2')) || 2),
   smtpHost: env('SMTP_HOST', ''),
   smtpPort: Number(env('SMTP_PORT', '587')),
-  smtpSecure: env('SMTP_SECURE', env('SMTP_PORT', '587') === '465' ? 'true' : 'false') === 'true',
+  smtpSecure: env('SMTP_PORT', '587') === '465',
   smtpUser: env('SMTP_USER', ''),
   smtpPass: env('SMTP_PASS', ''),
   mailFrom: env('MAIL_FROM', env('SMTP_USER', '')),

@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { pdfPath } from './pdf.js';
 import { xlsxPath } from './xlsx.js';
 
-export const mailConfigured = () => !!(config.smtpHost && config.mailTo.length && config.mailFrom);
+export const mailConfigured = () => !!(config.smtpHost && config.mailTo.length && (config.mailFrom || config.smtpUser));
 
 const C = { text: '#1f2a3a', muted: '#6b7a90', line: '#d9e0ea', accent: '#1d4f8f', warn: '#a86a00', bg: '#f4f6f9' };
 const link = (url: string, text: string) => `<a href="${esc(url)}" style="color:${C.accent};text-decoration:none">${esc(text)}</a>`;
@@ -70,6 +70,28 @@ export function mailSubject(d: ReportData): string {
 
 interface ReportRow { id: number; report_date: string; file_name: string; html: string; email_html: string; email_subject: string; pdf_file: string; xlsx_file: string }
 
+function transport() {
+  return nodemailer.createTransport({
+    host: config.smtpHost, port: config.smtpPort, secure: config.smtpSecure,
+    auth: config.smtpUser ? { user: config.smtpUser, pass: config.smtpPass } : undefined,
+    connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
+  });
+}
+
+/** 설정 확인용 시험 메일 */
+export async function sendTestMail(): Promise<{ ok: boolean; note: string }> {
+  if (!mailConfigured()) return { ok: false, note: '메일 서버 주소, 보내는 사람(또는 계정), 받는 사람을 먼저 입력하세요.' };
+  try {
+    await transport().sendMail({
+      from: config.mailFrom || config.smtpUser, to: config.mailTo, subject: '[고객 동정] 메일 설정 시험',
+      text: '시장분석 Agent의 메일 설정이 정상입니다. 이 메일이 보이면 리포트 메일도 같은 주소로 발송됩니다.',
+    });
+    return { ok: true, note: `${config.mailTo.length}명에게 시험 메일을 보냈습니다. 받은편지함(스팸함 포함)을 확인하세요.` };
+  } catch (e: any) {
+    return { ok: false, note: `발송 실패: ${String(e?.message ?? e).slice(0, 200)}` };
+  }
+}
+
 /** 저장된 리포트를 메일로 보낸다. 결과 문구를 돌려주고 DB에도 남긴다(실패해도 예외를 던지지 않는다). */
 export async function sendReport(reportId: number): Promise<{ ok: boolean; status: string }> {
   const r = get<ReportRow>('SELECT id, report_date, file_name, html, email_html, email_subject, pdf_file, xlsx_file FROM reports WHERE id=?', reportId);
@@ -80,13 +102,8 @@ export async function sendReport(reportId: number): Promise<{ ok: boolean; statu
     status = '미발송 (메일 설정 없음)';
   } else {
     try {
-      const transport = nodemailer.createTransport({
-        host: config.smtpHost, port: config.smtpPort, secure: config.smtpSecure,
-        auth: config.smtpUser ? { user: config.smtpUser, pass: config.smtpPass } : undefined,
-        connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
-      });
-      const info = await transport.sendMail({
-        from: config.mailFrom, to: config.mailTo,
+      const info = await transport().sendMail({
+        from: config.mailFrom || config.smtpUser, to: config.mailTo,
         subject: r.email_subject || `[고객 동정] ${r.report_date} 일일 리포트`,
         html: r.email_html || `<p>${esc(r.report_date)} 고객 동정 리포트를 첨부합니다. 첨부한 HTML 파일을 브라우저로 열어 확인하세요.</p>`,
         attachments: [
