@@ -206,6 +206,46 @@ async function showEvents(p) {
   $('#personEvents').scrollIntoView({ behavior: 'smooth' });
 }
 
+// ── 관심 대상 엑셀 내려받기·올리기 ──
+$('#xlsxDown').onclick = () => { location.href = '/api/customers/export.xlsx'; };
+$('#xlsxUp').onclick = () => { $('#xlsxFile').value = ''; $('#xlsxFile').click(); };
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+async function sendXlsx(file, apply) {
+  const res = await fetch('/api/customers/import' + (apply ? '?apply=1' : ''), { method: 'POST', headers: { 'Content-Type': XLSX_MIME }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 413 ? '파일이 너무 큽니다 (5MB 이하).' : `오류 (HTTP ${res.status})`));
+  return data;
+}
+$('#xlsxFile').onchange = async () => {
+  const file = $('#xlsxFile').files[0];
+  if (!file) return;
+  const dlg = $('#dlg'), form = $('#dlgForm');
+  const close = '<div class="btns"><button value="cancel">닫기</button></div>';
+  let p;
+  try { p = await sendXlsx(file, false); }
+  catch (e) { form.innerHTML = `<h3>엑셀 올리기</h3><p style="color:var(--warn)">${esc(e.message)}</p>${close}`; dlg.showModal(); return; }
+  const n = p.creates.length + p.updates.length;
+  const sec = (title, rows) => (rows.length ? `<h4>${title} ${rows.length}건</h4><div class="list">${rows.join('<br>')}</div>` : '');
+  form.innerHTML = `<h3>엑셀 올리기 — 확인</h3>
+    <p class="hint" style="margin:0">${esc(file.name)} · 아직 저장되지 않았습니다. 내용을 확인한 뒤 [적용]을 누르세요.</p>
+    ${sec('새로 등록', p.creates.map((c) => `${esc(c.name)} <span class="dim">(${esc(c.relation)})</span>`))}
+    ${sec('수정', p.updates.map((c) => `${esc(c.name)} <span class="dim">— ${esc(c.changed.join(', '))}</span>`))}
+    ${p.unchanged ? `<h4>변경 없음 ${p.unchanged}건</h4>` : ''}
+    ${sec('<span style="color:var(--warn)">오류로 제외</span>', p.errors.map((e) => `${e.row}행 ${esc(e.name)} <span class="dim">— ${esc(e.message)}</span>`))}
+    ${n ? '' : '<p style="margin-top:12px">등록하거나 수정할 내용이 없습니다.</p>'}
+    <p class="hint">엑셀에 없는 대상은 삭제되지 않고 그대로 남습니다.</p>
+    <div class="btns"><button value="cancel">취소</button>${n ? `<button class="primary" id="xlsxApply" value="ok">적용 (${n}건)</button>` : ''}</div>`;
+  if (n) $('#xlsxApply').onclick = async (ev) => {
+    ev.preventDefault();
+    try {
+      const r = await sendXlsx(file, true);
+      form.innerHTML = `<h3>엑셀 올리기 — 완료</h3><p>새로 등록 ${r.creates.length}건, 수정 ${r.updates.length}건을 적용했습니다.${r.errors.length ? ` 오류 ${r.errors.length}건은 제외했습니다.` : ''}</p>${close}`;
+      loadCustomers();
+    } catch (e) { form.innerHTML = `<h3>엑셀 올리기</h3><p style="color:var(--warn)">${esc(e.message)}</p>${close}`; }
+  };
+  dlg.showModal();
+};
+
 // ── 환경설정 ──
 const DAYS = [['-1', '자동 생성 안 함'], ['1', '월요일'], ['2', '화요일'], ['3', '수요일'], ['4', '목요일'], ['5', '금요일'], ['6', '토요일'], ['0', '일요일']];
 let setCur = {};

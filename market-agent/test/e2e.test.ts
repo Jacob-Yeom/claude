@@ -344,3 +344,51 @@ test('환경설정: 저장하면 바로 적용되고, 비밀 값은 노출되지
   assert.deepEqual([config.ollamaModel, config.lookbackDays], ['qwen3.6:35b', 5]);
   assert.equal(get<any>(`SELECT value FROM settings WHERE key='weeklyDay'`).value, '-1');
 });
+
+test('관심 대상 엑셀: 내려받은 파일을 고쳐 올리면 신규·수정이 반영되고, 잘못된 행은 제외된다', async () => {
+  const ExcelJS = (await import('exceljs')).default;
+  const { exportCustomers, planImport, applyImport } = await import('../src/customersXlsx.js');
+  const { all, get, run } = await import('../src/db.js');
+  run(`INSERT OR IGNORE INTO customers (name,type,relation,homepage_url,news_url,aliases,memo,active,created_at) VALUES ('엑셀기존','회사','고객','https://old.test.example','','','',1,'2026-01-01')`);
+  const before = all<any>('SELECT * FROM customers').length;
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await exportCustomers() as any);
+  const ws = wb.getWorksheet('관심 대상')!;
+  assert.deepEqual((ws.getRow(1).values as any[]).slice(1), ['이름', '유형', '분류', '홈페이지', '소식 페이지', '별칭', '메모', '수집']);
+  assert.equal(ws.rowCount, before + 1);
+  assert.ok(wb.getWorksheet('작성 안내'));
+
+  // 그대로 다시 올리면 바뀌는 것이 없어야 한다
+  const same = await planImport(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual([same.creates.length, same.updates.length, same.unchanged, same.errors.length], [0, 0, before, 0]);
+
+  let target = 0;
+  ws.eachRow((row, n) => { if (row.getCell(1).value === '엑셀기존') target = n; });
+  ws.getRow(target).getCell(3).value = '경쟁사';
+  ws.getRow(target).getCell(4).value = { text: 'https://new.test.example', hyperlink: 'https://new.test.example' } as any;   // 엑셀이 자동으로 링크로 바꾼 셀
+  ws.getRow(target).getCell(8).value = '중지';
+  ws.addRow(['엑셀신규', '기관', '협력사', '', '', '신규별칭', '메모', '']);
+  ws.addRow(['엑셀최소']);                                            // 이름만 있어도 기본값으로 등록
+  ws.addRow(['', '회사', '고객']);                                    // 이름 없음
+  ws.addRow(['엑셀잘못', '회사', '친구', 'ftp://x']);                 // 분류·주소 오류
+  ws.addRow(['엑셀신규', '회사', '고객']);                            // 파일 안 중복
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+
+  const plan = await planImport(buf);
+  assert.deepEqual(plan.creates.map((c) => c.name), ['엑셀신규', '엑셀최소']);
+  assert.deepEqual(plan.updates.map((u) => [u.name, u.changed]), [['엑셀기존', ['분류', '홈페이지', '수집']]]);
+  assert.equal(plan.errors.length, 3);
+  assert.match(plan.errors[1].message, /분류 값.*주소/);
+  assert.equal(all<any>('SELECT * FROM customers').length, before);   // 미리보기는 저장하지 않는다
+
+  applyImport(plan);
+  assert.equal(all<any>('SELECT * FROM customers').length, before + 2);   // 삭제는 없다
+  const old = get<any>(`SELECT * FROM customers WHERE name='엑셀기존'`);
+  assert.deepEqual([old.relation, old.homepage_url, old.active], ['경쟁사', 'https://new.test.example', 0]);
+  const min = get<any>(`SELECT * FROM customers WHERE name='엑셀최소'`);
+  assert.deepEqual([min.type, min.relation, min.active], ['회사', '고객', 1]);
+
+  await assert.rejects(planImport(Buffer.from('not an excel file')), /읽을 수 없습니다/);
+  run(`DELETE FROM customers WHERE name LIKE '엑셀%'`);
+});

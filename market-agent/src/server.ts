@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { config, ROOT } from './config.js';
 import { all, get, run, nowIso, RELATIONS, type Customer, type Person } from './db.js';
 import { cleanupStaleRuns, isRunning, runDaily } from './pipeline.js';
+import { applyImport, exportCustomers, planImport } from './customersXlsx.js';
+import { kstDate } from './config.js';
 import { reschedule, startScheduler } from './scheduler.js';
 import { loadSettings, publicSettings, saveSettings } from './settings.js';
 import { collectGoogleNews } from './collectors/googleNews.js';
@@ -59,6 +61,25 @@ app.put<{ Params: { id: string } }>('/api/customers/:id', (req, reply) => {
 app.delete<{ Params: { id: string } }>('/api/customers/:id', (req) => {
   run('DELETE FROM customers WHERE id=?', req.params.id);
   return { ok: true };
+});
+
+// 관심 대상 전체를 엑셀로 내려받기 / 엑셀로 올리기
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+app.addContentTypeParser(XLSX_MIME, { parseAs: 'buffer', bodyLimit: 5 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+app.get('/api/customers/export.xlsx', async (_req, reply) =>
+  reply.header('Content-Disposition', `attachment; filename="customers-${kstDate()}.xlsx"`).type(XLSX_MIME).send(await exportCustomers()));
+// apply=1 이 없으면 무엇이 바뀔지만 계산해 돌려준다(미리보기). 사람이 확인한 뒤에 저장한다.
+app.post<{ Querystring: { apply?: string } }>('/api/customers/import', async (req, reply) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return bad(reply, '엑셀(.xlsx) 파일을 선택하세요.');
+  let plan;
+  try { plan = await planImport(req.body); } catch (e: any) { return bad(reply, e.message); }
+  const applied = req.query.apply === '1';
+  if (applied) applyImport(plan);
+  return {
+    applied, unchanged: plan.unchanged, errors: plan.errors,
+    creates: plan.creates.map((c) => ({ name: c.name, relation: c.relation })),
+    updates: plan.updates.map((c) => ({ name: c.name, changed: c.changed })),
+  };
 });
 
 // 고객 상세: 최근 자료(타임라인) + 14일 언급량
